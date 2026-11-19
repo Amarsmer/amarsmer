@@ -56,11 +56,13 @@ class ROV:
 
         self.inertia = None
 
+        self.ready = False
+
     def parsed(self):
         return self.thruster_pub
 
-    def ready(self):
-        return self.rb is not None
+    # def ready(self):
+    #     return self.ready
 
     def odom_cb(self, odom: Odometry):
 
@@ -92,6 +94,11 @@ class ROV:
         if self.display_wrench:
             wrench_msg = WrenchStamped()
             for i, val in enumerate(forces):
+
+                # account for ccw thrusters
+                if len(self.thruster_pub) in [6,8] and (i+1 in [3,4,6,7]):
+                    val *= -1
+
                 wrench_msg.header.frame_id = "amarsmer/thruster"+str(i+1)
                 # Create and publish WrenchStamped
                 wrench_msg.wrench.force.x = float(val)
@@ -128,6 +135,9 @@ class ROV:
         root = robot.get_root()
         base_link = robot.link_map[root]
 
+        self.ready = True
+
+        """
         # Read the robot's dynamic parameters
         Ma = [0]*6
         Dl = [0]*6
@@ -162,7 +172,7 @@ class ROV:
             read_inertia.iyz,
             read_inertia.izz
         ]
-
+        """
         # build thruster allocation matrix
         def sk(u):
             return sp.Matrix([[0,-u[2],u[1]],[u[2],0,-u[0]],[-u[1],u[0],0]])

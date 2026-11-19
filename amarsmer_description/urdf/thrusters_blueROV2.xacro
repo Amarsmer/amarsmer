@@ -51,7 +51,7 @@
       </xacro:unless>
       <parent link="${ns}/base_link" />
       <child link="${ns}/thruster${thruster_id}" />
-      <limits effort="-1" velocity="-1"/>
+      <limit effort="-1" velocity="-1"/>
     </joint>
 
     <!-- ignition topic is /model/{ns}/joint/{joint_name}/cmd_pos -->

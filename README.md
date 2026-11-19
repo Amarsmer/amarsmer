@@ -71,14 +71,15 @@ Some parameters can be set at launch for ease of use.
 - thrusters: select the robot's architecture (either 'uv', 'uvr', or 'plasmar2')
 - spawn_pose: the robot's initial pose in the world frame, written as 'x y z phi theta psi'
 - trajectory: the trajectory to be followed by the controller, the full list is available in the path_generation.py file
-- controller_type: the controller to be used, either 'PID', 'MPC', or 'AI'
+- controller_type: the controller to be used, either 'PID', 'MPC', or 'AI', supported robot architectures may vary
 - comment: various data are recorded during the simulation, the comment parameter is added in the file name
 - dt: the time period at which every node is expected to run
 
 ### AI specific parameters
 - network name: the name of a saved neural network to be loaded
 - train: if True, will update the neural network while moving
-- automate: if True, will manually move the robot at different positions when the criteria is low enough for a given time window 
+- automate: meant for training, if set, will manually move the robot at different positions when the criteria is low enough for a given time window. Choices are 'circle', 'poses', and 'random'
+- order: it is possible to add the previous network input errors by changing order. For example: order:=3 will input e(k), e(k-1) and e(k-2) in the network
 
 ## Controllers
 ### PID

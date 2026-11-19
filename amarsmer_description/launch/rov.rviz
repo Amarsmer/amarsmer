@@ -121,6 +121,24 @@ Visualization Manager:
           Alpha: 1
           Show Axes: false
           Show Trail: false
+        amarsmer/thruster7:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        amarsmer/thruster7_steering:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+        amarsmer/thruster8:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
+          Value: true
+        amarsmer/thruster8_steering:
+          Alpha: 1
+          Show Axes: false
+          Show Trail: false
       Mass Properties:
         Inertia: false
         Mass: false
@@ -162,6 +180,14 @@ Visualization Manager:
           Value: true
         amarsmer/thruster6_steering:
           Value: true
+        amarsmer/thruster7:
+          Value: true
+        amarsmer/thruster7_steering:
+          Value: true
+        amarsmer/thruster8:
+          Value: true
+        amarsmer/thruster8_steering:
+          Value: true
         world:
           Value: true
       Marker Scale: 1
@@ -189,6 +215,12 @@ Visualization Manager:
                 {}
             amarsmer/thruster6_steering:
               amarsmer/thruster6:
+                {}
+            amarsmer/thruster7_steering:
+              amarsmer/thruster7:
+                {}
+            amarsmer/thruster8_steering:
+              amarsmer/thruster8:
                 {}
       Update Interval: 0
       Value: true
@@ -335,6 +367,48 @@ Visualization Manager:
         History Policy: Keep Last
         Reliability Policy: Reliable
         Value: /amarsmer/amarsmer_thruster6_wrench
+      Torque Arrow Scale: 0.2
+      Arrow Width: 0.3
+      Torque Color: 255; 0; 0
+      Value: true
+    - Accept NaN Values: false
+
+      Alpha: 1
+      Arrow Width: 0.5
+      Class: rviz_default_plugins/Wrench
+      Enabled: true
+      Force Arrow Scale: 0.1
+      Force Color: 255; 0; 0
+      History Length: 1
+      Name: Wrench_6
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /amarsmer/amarsmer_thruster7_wrench
+      Torque Arrow Scale: 0.2
+      Arrow Width: 0.3
+      Torque Color: 255; 0; 0
+      Value: true
+    - Accept NaN Values: false
+
+      Alpha: 1
+      Arrow Width: 0.5
+      Class: rviz_default_plugins/Wrench
+      Enabled: true
+      Force Arrow Scale: 0.1
+      Force Color: 255; 0; 0
+      History Length: 1
+      Name: Wrench_6
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /amarsmer/amarsmer_thruster8_wrench
       Torque Arrow Scale: 0.2
       Arrow Width: 0.3
       Torque Color: 255; 0; 0

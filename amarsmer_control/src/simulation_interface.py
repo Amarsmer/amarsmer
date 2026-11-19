@@ -41,6 +41,7 @@ class Controller(Node):
 
         self.timer = self.create_timer(self.dt, self.move)
         self.thr_input = [0]*self.nb_thrusters
+        self.angle_input = [0]*len(self.rov.joint_pub)
         self.thrust_timer = None
         self.sent_ready = False
 
@@ -53,7 +54,7 @@ class Controller(Node):
         self.thrust_timer = self.get_time()
 
     def move(self):
-        if not self.rov.ready():
+        if not self.rov.ready:
             return
 
         if not self.sent_ready:
@@ -68,10 +69,10 @@ class Controller(Node):
             input_silence = self.get_time() - self.thrust_timer
             if input_silence > 1.0:
                 self.thr_input = [0]*self.nb_thrusters
-
+        
         # Apply force to thrusters
-        self.rov.move([*self.thr_input],
-                      [0]*self.nb_thrusters)
+        self.rov.move([*self.thr_input], # thrust input in Newton
+                      [*self.angle_input]) # betas of reconfigurable thrusters
 
 rclpy.init()
 node = Controller()

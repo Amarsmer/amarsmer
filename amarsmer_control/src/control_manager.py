@@ -27,9 +27,6 @@ class Controller(Node):
         super().__init__('control_manager', namespace='amarsmer')
 
         # Parameters
-        self.declare_parameter('debugging', False) 
-        self.debugging = self.get_parameter('debugging').get_parameter_value().bool_value
-
         self.declare_parameter('controller_type', 'MPC') 
         self.controller_type = self.get_parameter('controller_type').get_parameter_value().string_value
 
@@ -78,6 +75,8 @@ class Controller(Node):
         self.current_pose = None
         self.current_twist = None
 
+        self.data_pose = None
+
         self.ready = False
         self.init = False
 
@@ -104,8 +103,8 @@ class Controller(Node):
         # Initialize monitoring values
         self.monitoring = []
 
-        column_names = ['t','x','y','psi','x_d','y_d','psi_d']
-        column_names.extend([f'u{i+1}' for i in range(self.nb_thrusters)]) # Add thruster input columns
+        column_names = ['t','x','y','z','phi','theta','psi','u','v','w','p','q','r','x_d','y_d','z_d','phi_d','theta_d','psi_d','u_d','v_d','w_d','p_d','q_d','r_d']
+        column_names.extend([f'u{i+1}' for i in range(self.nb_thrusters)])
 
         if self.controller_type in ['AI','MPC']:
             self.ctrlData_subscriber = self.create_subscription(Float32MultiArray, '/amarsmer/ctrlData', self.ctrlData_callback, 10)
@@ -130,26 +129,19 @@ class Controller(Node):
         robot = 'ur' if self.nb_thrusters == 2 else 'uvr'
         self.title = f'data/{ctrl}_data/{date}-{ctrl}_{robot}_{sim}{network}{comment}_data'
 
-        # Debugging data
-        if self.debugging:
-            self.debug_monitoring = []
-            column_names2 = ['t','x','y','z','phi','theta','psi','u','v','w','p','q','r']
-            column_names2.extend([f'u{i+1}' for i in range(self.nb_thrusters)])
-
-            if self.controller_type in ['AI', 'MPC']:
-                column_names2.extend(ext_col)
-            
-            self.debug_monitoring.append(column_names2)
-
     def get_time(self):
         s,ns = self.get_clock().now().seconds_nanoseconds()
         return s + ns*1e-9
 
     def odom_callback(self, msg: Odometry):
-        pose, twist = cf.odometry(msg)
+        pose, twist = cf.odometry(msg, quat = True)
+
+        data_pose,_ = cf.odometry(msg, quat = False)
 
         # Filter angular velocity [p, q, r]
         twist[3:6] = self.pqr_filter.update(twist[3:6])
+
+        self.data_pose = data_pose
 
         self.current_pose = pose
         self.current_twist = twist
@@ -204,12 +196,8 @@ class Controller(Node):
         if self.current_pose is None or self.current_twist is None:
             return
         
-        current_state = [self.current_pose[0], # x
-                         self.current_pose[1], # y
-                         self.current_pose[5], # yaw
-                         self.current_twist[0], # u
-                         self.current_twist[1], # v
-                         self.current_twist[5]] # r
+        current_state = [*self.current_pose, 
+                         *self.current_twist] 
 
         if self.controller_path.poses: # Make sure the path is not empty
             # Display the current desired pose if using gazebo
@@ -217,7 +205,7 @@ class Controller(Node):
                 desired_pose = self.controller_path.poses[0].pose
                 cf.create_pose_marker(desired_pose, self.pose_arrow_publisher) 
 
-            target = cf.compute_target(self.controller_path, self.dt)
+            target = cf.compute_target(self.controller_path, self.dt, quat=True)
 
             # Send state and path to controller
             msg = InCtrl()
@@ -231,15 +219,12 @@ class Controller(Node):
 
         # Update and save monitoring metrics to be graphed later
         if self.controller_path.poses:
-            x_m = current_state[0]
-            y_m = current_state[1]
-            psi_m = current_state[2]
+            data_state = [*self.data_pose, 
+                         *self.current_twist] 
+                        
+            data_target = cf.compute_target(self.controller_path, self.dt, quat=False)
 
-            x_d_m = target[0]
-            y_d_m = target[1]
-            psi_d_m = target[2]
-
-            data_array = [current_time, x_m, y_m, psi_m, x_d_m, y_d_m, psi_d_m, *self.u]
+            data_array = [current_time, *data_state, *data_target, *self.u]
 
             if self.controller_type in ['AI','MPC']:
                 data_array.extend(self.ctrl_data)
@@ -250,31 +235,13 @@ class Controller(Node):
             publisher_msg.data = data_array
             self.data_publisher.publish(publisher_msg)
 
-            if self.debugging: # Full data for debugging purposes
-                debug_data = [current_time, *self.current_pose, *self.current_twist, *self.u]
-
-                if self.controller_type in ['AI','MPC']:
-                        debug_data.extend(self.ctrl_data)
-
-                self.debug_monitoring.append(debug_data)
-
-            if (current_time - self.t_record) > self.dt: # Update the saved file at set interval as doing so every step may corrupt the file if the callback is too frequent
+            if (current_time - self.t_record) > 0.5: # Update the saved file at set interval as doing so every step may corrupt the file if the callback is too frequent
                 self.t_record = current_time
                 np.save(self.title, self.monitoring)
-
-                if self.debugging:
-                    np.save(self.title + '_debug', self.debug_monitoring) 
 
             if (current_time - self.t_copy_record) > 10: # Larger files take longer to record and may get corrupted if the process is interrupted when writing. Saving a copy at reduced frequency reduces that risk.abs
                 self.t_copy_record = current_time
                 np.save(self.title+'_backup', self.monitoring)
-
-                if self.debugging:
-                    np.save(self.title + '_debug_backup', self.debug_monitoring) 
-
-
-        
-        
 
 rclpy.init()
 node = Controller()

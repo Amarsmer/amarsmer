@@ -14,10 +14,10 @@
 
       <visual>
         <geometry>
-          <xacro:if value="${thruster_id in [1,2,5]}">
+          <xacro:if value="${thruster_id in [1,2,5,8]}">
             <mesh filename="${prop_mesh_cw}"/>
           </xacro:if>
-            <xacro:unless value="${thruster_id in [1,2,5]}">
+            <xacro:unless value="${thruster_id in [1,2,5,8]}">
             <mesh filename="${prop_mesh_ccw}"/>
           </xacro:unless>
         </geometry>
@@ -43,15 +43,15 @@
     <!-- Joint between thruster link and vehicle base link -->    
     <joint name="thruster${thruster_id}" type="continuous">
       <xacro:insert_block name="origin" />
-      <xacro:if value="${thruster_id in [1,2,5]}">
+      <xacro:if value="${thruster_id in [1,2,5,8]}">
         <axis xyz="1 0 0" />
       </xacro:if>
-      <xacro:unless value="${thruster_id in [1,2,5]}">
+      <xacro:unless value="${thruster_id in [1,2,5,8]}">
         <axis xyz="-1 0 0" />
       </xacro:unless>
       <parent link="${ns}/base_link" />
       <child link="${ns}/thruster${thruster_id}" />
-      <limits effort="-1" velocity="-1"/>
+      <limit effort="-1" velocity="-1"/>
     </joint>
 
     <!-- ignition topic is /model/{ns}/joint/{joint_name}/cmd_pos -->

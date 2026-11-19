@@ -86,7 +86,7 @@ class PyTorchOnlineTrainer:
         else:
             raise ValueError(f"Unsupported number of thrusters: {self.nb_thr}")
 
-        mass, inertia, added_masses, viscous_drag, _ = cf.read_model()
+        mass, inertia, added_masses, viscous_drag, _, _, _ = cf.read_model()
 
         radius = 0.15
         hl = 0.3

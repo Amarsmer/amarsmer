@@ -29,7 +29,7 @@ install(PROGRAMS src/MPC/planar_mpc_control.py
 
 install(PROGRAMS src/MPC/planar_mpc.py
         DESTINATION lib/${PROJECT_NAME})
-install(PROGRAMS src/MPC/full_mpc.py
+install(PROGRAMS src/MPC/mpc.py
         DESTINATION lib/${PROJECT_NAME})
 
 install(PROGRAMS src/PID/PID_control.py

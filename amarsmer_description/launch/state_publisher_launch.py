@@ -13,7 +13,13 @@ def launch_setup():
     
     namespace = sl.arg('namespace')
     thr_file = sl.arg('thr')
-    xacro_name = 'bluerov2.xacro' if thr_file == 'thrusters_blueROV2' else 'amarsmer.xacro'
+
+    xacro_files = {
+        'thrusters_blueROV2': 'bluerov2.xacro',
+        'thrusters_blueROV2Heavy': 'bluerov2Heavy.xacro',
+    }
+
+    xacro_name = xacro_files.get(thr_file, 'amarsmer.xacro')
     
     with sl.group(ns=namespace):
 

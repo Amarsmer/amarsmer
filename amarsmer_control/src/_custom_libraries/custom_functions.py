@@ -14,6 +14,7 @@ import sympy as sp
 import os
 from ament_index_python.packages import get_package_share_directory
 import yaml
+import copy
 
 ########################################
 # 
@@ -21,14 +22,14 @@ import yaml
 # 
 ########################################
 
-def read_model():
+def read_model(file = "robot.yaml"):
     # Locate YAML file
     pkg_path = get_package_share_directory("amarsmer_control")
 
     yaml_path = os.path.join(
         pkg_path,
         "config",
-        "robot.yaml"
+        file
     )
 
     ## Load YAML
@@ -39,7 +40,8 @@ def read_model():
     robot = cfg["robot"]
 
     mass = robot["mass"]
-    z_cog = robot["z_cog"]
+    cog = robot["cog"]
+    cob = robot["cob"]
 
     # Inertia tensor coefficients
     inertia = np.array(list(
@@ -64,7 +66,7 @@ def read_model():
         hydro["quadratic_damping"].values()
     ))
 
-    return mass, inertia, added_mass, linear_damping, quadratic_damping
+    return mass, inertia, added_mass, linear_damping, quadratic_damping, cog, cob
 
 ########################################
 # 
@@ -418,6 +420,12 @@ def odometry(msg, quat = False):
 
     return pose, twist
 
+########################################
+# 
+# Quaternion
+# 
+########################################
+
 def planeFromQuaternion(inState):
     # Extract position
     x,y,z = inState[0:3]
@@ -437,8 +445,8 @@ def quaternion_multiply(q0, q1): # From https://docs.ros.org/en/foxy/Tutorials/I
     Input
     :param q0: A 4 element array containing the first quaternion (q01, q11, q21, q31)
     :param q1: A 4 element array containing the second quaternion (q02, q12, q22, q32)
-
     Output
+
     :return: A 4 element array containing the final quaternion (q03,q13,q23,q33)
 
     """
@@ -470,6 +478,38 @@ def quaternion_error(q2, q1): # Returns "q2-q1"
     q1[3] *= -1 # Negate for inverse
 
     return quaternion_multiply(q2, q1)
+
+def quat_enu_to_ned(q):
+    S = 1.0 / np.sqrt(2.0)
+    Q_ENU_TO_NED = np.array([0.0, S, S, 0.0])
+    Q_FRD_CONJ   = np.array([0.0, -1.0, 0.0, 0.0])   # conjugate of the 180 deg x-rotation
+
+    return quaternion_multiply(quaternion_multiply(Q_ENU_TO_NED, q), Q_FRD_CONJ)
+
+def path_enu_to_ned(path):
+    path = copy.deepcopy(path)
+    for ps in path.poses:
+        pos = ps.pose.position
+        pos.x, pos.y, pos.z = pos.y, pos.x, -pos.z
+
+        o = ps.pose.orientation
+        qn = quat_enu_to_ned(np.array([o.w, o.x, o.y, o.z]))
+        o.w, o.x, o.y, o.z = map(float, qn)
+    return path
+
+def quat_to_euler(q):
+    rot = R.from_quat(q)
+    phi, theta, psi = rot.as_euler('xyz', degrees=False)
+    return phi, theta, psi
+
+# Utility to get quaternion as [w, x, y, z] (ROS stores it as x, y, z, w)
+def get_quaternion(q):
+    arr = np.array([q.w, q.x, q.y, q.z])
+    return arr / np.linalg.norm(arr)
+
+# Utility: conjugate (= inverse for a unit quaternion)
+def quaternion_conjugate(q):
+    return np.array([q[0], -q[1], -q[2], -q[3]])
 
 def make_pose(pose_list, quat = False): #TODO: Make it usable in 3D
     pose = Pose()
@@ -525,7 +565,7 @@ def create_pose_marker(inPose, inPub):
 
     inPub.publish(marker)
 
-def compute_target(path, dt, shift = 0, sc = False):
+def compute_target_old(path, dt, shift = 0, quat = False):
 
         def get_yaw_from_quaternion(q):
             siny_cosp = 2.0 * (q.w * q.z + q.x * q.y)
@@ -562,6 +602,55 @@ def compute_target(path, dt, shift = 0, sc = False):
             return [x, y, np.cos(psi), np.sin(psi), u, v, r]
         else:
             return [x, y, psi, u, v, r]
+
+def compute_target(path, dt, shift = 0, quat = False):
+
+    # Extract current target and next step target
+    poses = path.poses[shift:shift+2]
+    present = poses[0].pose
+    future = poses[1].pose
+
+    # Compute position
+    pos_prev = np.array([present.position.x, present.position.y, present.position.z])
+    pos = np.array([future.position.x, future.position.y, future.position.z])
+    x, y, z = pos
+
+    # Compute orientation
+    quat_prev = get_quaternion(present.orientation)
+    quat_next = get_quaternion(future.orientation)
+
+    # q and -q are the same orientation: keep both on the same side
+    if np.dot(quat_next, quat_prev) < 0:
+        quat_next = -quat_next
+
+    # Compute speeds
+    d = pos - pos_prev
+
+    # Body-frame linear velocity (mid-orientation between samples)
+    # v_body = conj(q_mid) * [0, d] * q_mid
+    quat_mid = quat_prev + quat_next
+    quat_mid /= np.linalg.norm(quat_mid)
+    d_quat = np.array([0.0, *d])
+    d_body = quaternion_multiply(quaternion_multiply(quaternion_conjugate(quat_mid), d_quat), quat_mid)
+    u, v, w = d_body[1:] / dt
+
+    # Body-frame angular velocity from dq = conj(q_prev) * q_next
+    dq = quaternion_multiply(quaternion_conjugate(quat_prev), quat_next)
+    if dq[0] < 0:
+        dq = -dq
+    vec = dq[1:]
+    n = np.linalg.norm(vec)
+    if n < 1e-9:
+        rotvec = 2.0 * vec
+    else:
+        rotvec = 2.0 * np.arctan2(n, dq[0]) * vec / n
+    p, q, r = rotvec / dt
+
+    if quat:
+        return [x, y, z, *quat_next, u, v, w, p, q, r]
+    else:
+        phi, theta, psi = quat_to_euler(quat_next)
+        return [x, y, z, phi, theta, psi, u, v, w, p, q, r]
 
 
 ########################################

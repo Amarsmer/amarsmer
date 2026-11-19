@@ -44,7 +44,7 @@ class PathGeneration(Node):
         t *= 0.08
         x = radius * np.cos(t)
         y = radius * np.sin(t)
-        z = 0.0
+        z = -1.0
 
         dx = -radius * np.sin(t)
         dy = radius * np.cos(t)
@@ -68,11 +68,11 @@ class PathGeneration(Node):
         vx = 0.5
 
         x = vx*t
-        y = a * np.sin(f*t)
-        z = 0.0
+        y = a * np.sin(f*t-np.pi/2) + a
+        z = -1.0
 
         dx = vx
-        dy = a * f * np.cos(f*t)
+        dy = a * f * np.cos(f*t-np.pi/2)
         yaw = np.arctan2(dy, dx)
 
         return x,y,z,0.0,0.0,yaw
