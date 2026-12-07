@@ -2,7 +2,6 @@
 
 import torch
 import numpy as np
-import sympy as sp
 import custom_functions as cf
 
 
@@ -10,31 +9,98 @@ def wrap_angle(angle):
     return (angle + np.pi) % (2 * np.pi) - np.pi
 
 
-def frameTransform(robot_coords, target_coords, frame='robot'):
+# Quaternions are [w, x, y, z], same as the MPC
+def quat_mul(a, b):
+    aw, ax, ay, az = a
+    bw, bx, by, bz = b
+    return np.array([aw*bw - ax*bx - ay*by - az*bz,
+                     aw*bx + ax*bw + ay*bz - az*by,
+                     aw*by - ax*bz + ay*bw + az*bx,
+                     aw*bz + ax*by - ay*bx + az*bw])
+
+
+def quat_yaw(quat):
+    qw, qx, qy, qz = quat
+    return np.arctan2(2*(qw*qz + qx*qy), 1 - 2*(qy*qy + qz*qz))
+
+
+def quat_from_yaw(yaw):
+    return np.array([np.cos(yaw/2), 0., 0., np.sin(yaw/2)])
+
+
+def frameTransform(robot_coords, target_coords):
+    """Robot pose expressed in the target frame (translated and rotated by the
+    target yaw only, so gravity keeps pointing along z and the model stays valid).
+    Returns the position, the quaternion of the robot, and the level part of the
+    target orientation, all in that frame."""
     robot_coords = np.asarray(robot_coords).ravel()
     target_coords = np.asarray(target_coords).ravel()
 
-    x_r, y_r, psi_r, _, _, _ = robot_coords
-    x_t, y_t, psi_t, _, _, _ = target_coords
+    pos_r, quat_r = robot_coords[:3], robot_coords[3:7]
+    pos_t, quat_t = target_coords[:3], target_coords[3:7]
 
-    cpsi_r, spsi_r = np.cos(psi_r), np.sin(psi_r)
-    cpsi_t, spsi_t = np.cos(psi_t), np.sin(psi_t)
+    quat_r = quat_r / np.linalg.norm(quat_r)
+    quat_t = quat_t / np.linalg.norm(quat_t)
 
-    if frame == 'robot':
-        x = (x_t - x_r)*cpsi_r + (y_t - y_r)*spsi_r
-        y = (y_t - y_r)*cpsi_r - (x_t - x_r)*spsi_r
-        psi = psi_t - psi_r
+    yaw_t = quat_yaw(quat_t)
+    c, s = np.cos(yaw_t), np.sin(yaw_t)
+    Rz = np.array([[c, -s, 0.],
+                   [s,  c, 0.],
+                   [0., 0., 1.]])
 
-    elif frame == 'target':
-        x = (x_r - x_t)*cpsi_t + (y_r - y_t)*spsi_t
-        y = (y_r - y_t)*cpsi_t - (x_r - x_t)*spsi_t
-        psi = psi_r - psi_t
+    pos = Rz.T @ (pos_r - pos_t)
 
-    return x, y, psi
+    q_inv = quat_from_yaw(-yaw_t)
+    quat = quat_mul(q_inv, quat_r)
+    quat_t_level = quat_mul(q_inv, quat_t)
+
+    return pos, quat, quat_t_level
+
+
+def build_allocation(nb_thr, radius=0.15, hl=0.3):
+    # Same matrices as the MPC (FLU, T is applied inside build_grad)
+    if nb_thr == 2:
+        B = np.array([[1.0,    1.0],
+                      [0.0,    0.0],
+                      [0.0,    0.0],
+                      [0.0,    0.0],
+                      [0.0,    0.0],
+                      [radius, -radius]])
+
+    elif nb_thr == 3:
+        B = np.array([[1.0,    1.0,     0.0],
+                      [0.0,    0.0,     1.0],
+                      [0.0,    0.0,     0.0],
+                      [0.0,    0.0,     0.0],
+                      [0.0,    0.0,     0.0],
+                      [radius, -radius, hl]])
+
+    elif nb_thr == 6:
+        B = np.array([[ 0.7071,  0.7071, -0.7071, -0.7071,  0.0,     0.0   ],
+                      [ 0.7071, -0.7071,  0.7071, -0.7071,  0.0,     0.0   ],
+                      [ 0.0,     0.0,     0.0,     0.0,     1.0,     1.0   ],
+                      [ 0.0513, -0.0513,  0.0513, -0.0513, -0.1105,  0.1105],
+                      [-0.0513, -0.0513,  0.0513,  0.0513, -0.0025, -0.0025],
+                      [ 0.1665, -0.1665, -0.1750,  0.1750,  0.0,     0.0   ]])
+        B = B @ np.diag([1.0, 1.0, -1.0, -1.0, 1.0, -1.0])
+
+    elif nb_thr == 8:
+        B = np.array([[ 0.7071,  0.7071, -0.7071, -0.7071,  0.0,     0.0,     0.0,     0.0   ],
+                      [ 0.7071, -0.7071,  0.7071, -0.7071,  0.0,     0.0,     0.0,     0.0   ],
+                      [ 0.0,     0.0,     0.0,     0.0,     1.0,     1.0,     1.0,     1.0   ],
+                      [ 0.0513, -0.0513,  0.0513, -0.0513, -0.215,   0.215,  -0.215,   0.215 ],
+                      [-0.0513, -0.0513,  0.0513,  0.0513, -0.1205, -0.1205,  0.1155,  0.1155],
+                      [ 0.1665, -0.1665, -0.1750,  0.1750,  0.0,     0.0,     0.0,     0.0   ]])
+        B = B @ np.diag([1.0, 1.0, -1.0, -1.0, 1.0, -1.0, -1.0, 1.0])
+
+    else:
+        raise ValueError(f"Unsupported number of thrusters: {nb_thr}")
+
+    return B
 
 
 class PyTorchOnlineTrainer:
-    STATE_DIM = 7  # x, y, cos psi, sin psi, u, v, r
+    STATE_DIM = 13  # x, y, z, qw, qx, qy, qz, u, v, w, p, q, r
 
     def __init__(self, nn_model, in_learning_rate=5e-4, order=1,
                  in_Q=None, in_R=None, nb_thr=2, dt=0.05):
@@ -72,33 +138,17 @@ class PyTorchOnlineTrainer:
         self.skew_display = None
 
         ## Modeling
-        R = sp.Symbol('R')
-        hl = sp.Symbol('hl')
+        B = build_allocation(self.nb_thr)
 
-        if self.nb_thr == 2:
-            B = sp.Matrix([[1, 1],
-                           [0, 0],
-                           [R,-R]])
-        elif self.nb_thr == 3:
-            B = sp.Matrix([[1, 1, 0],
-                           [0, 0, 1],
-                           [R,-R, hl]])
-        else:
-            raise ValueError(f"Unsupported number of thrusters: {self.nb_thr}")
+        mass, inertia, added_masses, drag, quad_drag, cog, cob = cf.read_model()
 
-        mass, inertia, added_masses, viscous_drag, _, _, _ = cf.read_model()
-
-        radius = 0.15
-        hl = 0.3
-        planar_added_mass = [added_masses[i] for i in [0, 1, 5]]
-        planar_dampening = [viscous_drag[i] for i in [0, 1, 5]]
-
-        self.compute_gradient, _, _, _ = cf.build_grad(B, mass, planar_added_mass, inertia[-1], planar_dampening,radius, hl, self.Q, self.R)
+        # Full 3D model, same as the MPC
+        self.compute_gradient, _, _, _ = cf.build_grad(B, mass, added_masses, inertia, drag, quad_drag, cog, cob, self.Q, self.R)
 
     def reframe(self, state_in, target_in):
 
-        def theta_s(x, y):  # Angle skew, prevents the singularity in x=0
-            if x == 0:
+        def theta_s(x, y):  # Angle skew
+            if x == 0: # prevents the singularity in x=0
                 x = 1e-10
             return np.tanh(20.*x**2)*np.arctan(1.5*y/x)
 
@@ -107,23 +157,31 @@ class PyTorchOnlineTrainer:
 
         s = state_in.ravel()
 
-        dx_t, dy_t, dpsi_t = frameTransform(state_in, target_in, 'target')
-        self.target_frame = [dx_t, dy_t, dpsi_t]
+        pos, quat, quat_t_level = frameTransform(state_in, target_in)
+        self.target_frame = [*pos, wrap_angle(quat_yaw(quat))]
 
-        state = np.array([dx_t,
-                          dy_t,
-                          np.cos(dpsi_t),
-                          np.sin(dpsi_t),
-                          s[3],
-                          s[4],
-                          s[5]]).reshape(-1, 1)
+        angle_target = theta_s(pos[0], pos[1]) if self.nb_thr == 2 else 0.
 
-        angle_target = theta_s(dx_t, dy_t) if self.nb_thr == 2 else 0.
+        # Target orientation in the target frame (level part + skew)
+        quat_target = quat_mul(quat_from_yaw(angle_target), quat_t_level)
 
-        return state, angle_target
+        # q and -q are the same orientation, keep the state on the target side
+        if np.dot(quat, quat_target) < 0:
+            quat = -quat
+
+        state = np.concatenate((pos, quat, s[7:13])).reshape(-1, 1)
+
+        target = np.zeros((self.STATE_DIM, 1))
+        target[3:7, 0] = quat_target
+
+        return state, target, angle_target
 
     def compute_network_input(self, error):
-        weight_matrix = np.diag([1/6, 1/6, 1, 1, 1, 1, 1/(2*np.pi)])
+        weight_matrix = np.diag([1/10, 1/10, 1/10,
+                                 1, 1, 1, 1,
+                                 1, 1, 1,
+                                 1/(2*np.pi), 1/(2*np.pi), 1/(2*np.pi)])
+
         return (weight_matrix @ error).ravel()
 
     def step(self, state, target):
@@ -131,14 +189,16 @@ class PyTorchOnlineTrainer:
         state = np.asarray(state).reshape(-1, 1)
         target = np.asarray(target).reshape(-1, 1)
 
+        # q and -q are the same orientation, keep the state on the target side
+        if np.dot(state[3:7, 0], target[3:7, 0]) < 0:
+            state[3:7] = -state[3:7]
+
         # Error in the target frame
-        state_cost, skew_angle = self.reframe(state, target)
-        target_cost = np.zeros((self.STATE_DIM, 1))
-        target_cost[2] = np.cos(skew_angle)
-        target_cost[3] = np.sin(skew_angle)
+        # state_cost, target_cost, skew_angle = self.reframe(state, target)
+        state_cost, target_cost, skew_angle = [state, target, 0]
         error = state_cost - target_cost
 
-        self.skew_display = skew_angle.copy()
+        self.skew_display = skew_angle
 
         network_input = self.compute_network_input(error)
 

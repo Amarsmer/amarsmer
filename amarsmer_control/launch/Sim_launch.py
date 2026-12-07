@@ -46,6 +46,7 @@ def launch_setup():
         archi = architecture_param.get(sl.arg('thrusters'), {})
         thr_file = archi.get('xacro')
         thr_nb = archi.get('thrusters')
+        isPlasmar = '_plasmar' if thr_file == 'thrusters_plasmar2' else ''
 
         controllers = {'PID': {
                                 'node': 'PID_control.py',
@@ -53,12 +54,12 @@ def launch_setup():
                                            'dt' : sl_dt}
                         },
                        'MPC': {
-                                'node': 'mpc_control.py',
+                                'node': f'mpc_control{isPlasmar}.py',
                                 'params': {'nb_thrusters' : thr_nb,
                                            'dt' : sl_dt}
                         },
                         'AI': {
-                                'node': 'AI_run.py',
+                                'node': f'AI_run{isPlasmar}.py',
                                 'params': {'network_name' : sl_network_name,
                                            'train': sl_train,
                                            'automate': sl_automate,

@@ -36,6 +36,7 @@ class Controller(Node):
         self.rov = ROV(self, thrust_visual = True)
 
         self.thruster_input_sub = self.create_subscription(Float32MultiArray, "/thruster_input", self.thr_input_callback,10)
+        self.servo_input_subscriber = self.create_subscription(Float32MultiArray, "/servo_input", self.servo_callback,10)
 
         self.ready_publisher = self.create_publisher(Bool, '/amarsmer/controller_ready', 10)
 
@@ -52,6 +53,9 @@ class Controller(Node):
     def thr_input_callback(self, msg: Float32MultiArray):
         self.thr_input = msg.data
         self.thrust_timer = self.get_time()
+
+    def servo_callback(self, msg: Float32MultiArray):
+        self.angle_input = msg.data
 
     def move(self):
         if not self.rov.ready:

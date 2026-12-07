@@ -74,42 +74,49 @@ def read_model(file = "robot.yaml"):
 # 
 ########################################
 
-def build_grad(B, mass, added_mass, inertia, dampening, radius, half_length, Qw, Rw):
+def build_grad(B, mass, added_mass, inertia, drag, quad_drag, cog, cob, Qw, Rw):
 
     ########## Variable init ########
 
-    cos = sp.cos
-    sin = sp.sin
+    # All the numerical parameters are injected from the start: with the full
+    # 6x6 mass matrix (cog offset) a fully symbolic inversion would be huge.
+
+    # numpy scalars (np.float64) have a .shape and sympy treats them as matrices
+    # (sp.diag, scalar * Matrix, ...), so everything is cast to python floats
+    mass = float(mass)
+    added_mass = [float(a) for a in added_mass]
+    inertia = [float(i) for i in inertia]
+    drag = [float(d) for d in drag]
+    quad_drag = [float(d) for d in quad_drag]
+    cog = [float(c) for c in cog]
+    cob = [float(c) for c in cob]
+    B = np.array(B, dtype=float)
+
+    # Same frame convention as the MPC: cog and cob are flipped to FRD
+    cog = [cog[0], -cog[1], -cog[2]]
+    cob = [cob[0], -cob[1], -cob[2]]
 
     # Time
     t = sp.Symbol('t')
 
-    # State variables
-    x = sp.Function('x')(t)
-    y = sp.Function('y')(t)
-    psi = sp.Function('psi')(t)
+    # Position
+    x = sp.Function('x', real=True)(t)
+    y = sp.Function('y', real=True)(t)
+    z = sp.Function('z', real=True)(t)
 
-    # Position derivatives
-    x_dot, y_dot, psi_dot = sp.symbols('x_dot y_dot psi_dot')
+    # Orientation as a unit quaternion (body -> world)
+    qw = sp.Function('qw', real=True)(t)
+    qx = sp.Function('qx', real=True)(t)
+    qy = sp.Function('qy', real=True)(t)
+    qz = sp.Function('qz', real=True)(t)
 
     # Speeds
-    u = sp.Function('u')(t)
-    v = sp.Function('v')(t)
-    r = sp.Function('r')(t)
-
-    # Accelerations
-    u_dot, v_dot, r_dot = sp.symbols('u_dot v_dot r_dot')
-
-    # Dynamic parameters
-    m = sp.Symbol('m')
-
-    Xu_dot, Yv_dot, Nr_dot, Iz = sp.symbols('Xu_dot Yv_dot Nr_dot Iz')
-
-    Xu, Yv, Nr = sp.symbols('Xu Yv Nr')
-
-    # Control input / thruster geometry parameter
-    R = sp.Symbol('R')
-    hl = sp.Symbol('hl')
+    u = sp.Function('u', real=True)(t)
+    v = sp.Function('v', real=True)(t)
+    w = sp.Function('w', real=True)(t)
+    p = sp.Function('p', real=True)(t)
+    q = sp.Function('q', real=True)(t)
+    r = sp.Function('r', real=True)(t)
 
     # Control inputs
     nb_thr = B.shape[1]
@@ -118,111 +125,143 @@ def build_grad(B, mass, added_mass, inertia, dampening, radius, half_length, Qw,
         sp.symbols(f'U1:{nb_thr + 1}')
     )
 
+    # Weights
+    Qw = sp.Matrix(Qw)
+    Rw = sp.Matrix(Rw)
+
     ########## Model ##########
 
+    def skew(a):
+        return sp.Matrix([[0,     -a[2],  a[1]],
+                          [a[2],   0,    -a[0]],
+                          [-a[1],  a[0],  0]])
+
     # Kinematic model
-    eta = sp.Matrix([x,
-                     y,
-                     psi])
+    nu1 = sp.Matrix([u, v, w])
+    nu2 = sp.Matrix([p, q, r])
+    nu = sp.Matrix([u, v, w, p, q, r])
 
-    nu = sp.Matrix([u,
-                    v,
-                    r])
+    R = sp.Matrix([[1 - 2*(qy*qy + qz*qz), 2*(qx*qy - qw*qz),     2*(qx*qz + qw*qy)],
+                   [2*(qx*qy + qw*qz),     1 - 2*(qx*qx + qz*qz), 2*(qy*qz - qw*qx)],
+                   [2*(qx*qz - qw*qy),     2*(qy*qz + qw*qx),     1 - 2*(qx*qx + qy*qy)]])
 
-    J = sp.Matrix([[cos(psi), -sin(psi), 0],
-                   [sin(psi),  cos(psi), 0],
-                   [0,         0,        1]])
+    pos_dot = R * nu1
 
-    eta_dot = J * nu
+    # q_dot = 0.5 * q (x) [0, p, q, r]
+    quat_dot = sp.Matrix([0.5 * (-qx*p - qy*q - qz*r),
+                          0.5 * ( qw*p + qy*r - qz*q),
+                          0.5 * ( qw*q - qx*r + qz*p),
+                          0.5 * ( qw*r + qx*q - qy*p)])
 
-    x_dot, y_dot, psi_dot = eta_dot
+    # Mass matrices
+    a_u, a_v, a_w, a_p, a_q, a_r = added_mass
+    ix, ixy, ixz, iy, iyz, iz = inertia
 
-    # Dynamic model
-    M = sp.Matrix([[m - Xu_dot, 0,          0],
-                   [0,          m - Yv_dot, 0],
-                   [0,          0,          Iz - Nr_dot]])
+    Ib = sp.Matrix([[ ix,  -ixy, -ixz],
+                    [-ixy,  iy,  -iyz],
+                    [-ixz, -iyz,  iz]])
 
-    C = sp.Matrix([[0,       -m*r,        Yv_dot*v],
-                   [m*r,      0,          -Xu_dot*u],
-                   [-Yv_dot*v, Xu_dot*u,  0]])
+    cog_skew = skew(cog)
 
-    D = -sp.Matrix([[Xu, 0,  0],
-                    [0,  Yv, 0],
-                    [0,  0,  Nr]])
+    M_rb = sp.Matrix(sp.BlockMatrix([[mass * sp.eye(3), -mass * cog_skew],
+                                     [mass * cog_skew,   Ib]]))
 
-    Tau = B * U
+    A_11 = -sp.diag(a_u, a_v, a_w)
+    A_22 = -sp.diag(a_p, a_q, a_r)
 
-    nu_dot = M.inv() * (Tau - C * nu - D * nu)
+    M_a = sp.diag(A_11, A_22)
 
-    u_dot, v_dot, r_dot = nu_dot
+    M = M_rb + M_a
 
-    ########## Physical state ##########
+    # M is constant, inverse is computed numerically
+    M_inv = sp.Matrix(np.linalg.inv(np.array(M.tolist(), dtype=float)))
 
-    X = sp.Matrix([x,
-                   y,
-                   psi,
-                   u,
-                   v,
-                   r])
+    # Coriolis / centripetal
+    C_rb = sp.Matrix(sp.BlockMatrix([[mass * skew(nu2),              -mass * skew(nu2) * cog_skew],
+                                     [mass * skew(nu2) * cog_skew,    skew(nu2) * Ib]]))
 
-    X_dot = sp.Matrix([x_dot,
-                       y_dot,
-                       psi_dot,
-                       u_dot,
-                       v_dot,
-                       r_dot])
+    m1 = A_11 * nu1
+    m2 = A_22 * nu2
 
-    ########## Cost state ##########
+    C_a = sp.Matrix(sp.BlockMatrix([[sp.zeros(3, 3), -skew(m1)],
+                                    [-skew(m1),      -skew(m2)]]))
 
-    # psi itself is retained in the physical state, but the cost
-    # representation uses cos(psi) and sin(psi).
+    C = C_rb + C_a
 
-    X_cost = sp.Matrix([x,
-                        y,
-                        cos(psi),
-                        sin(psi),
-                        u,
-                        v,
-                        r])
+    # Damping (linear + quadratic)
+    d_u, d_v, d_w, d_p, d_q, d_r = drag
+    dq_u, dq_v, dq_w, dq_p, dq_q, dq_r = quad_drag
 
-    # Time derivative of the cost state
-    X_cost_dot = sp.Matrix([x_dot,
-                            y_dot,
-                            -sin(psi) * psi_dot,
-                            cos(psi) * psi_dot,
-                            u_dot,
-                            v_dot,
-                            r_dot])
+    Dv = -sp.diag(d_u, d_v, d_w, d_p, d_q, d_r)
+
+    Dq = -sp.diag(dq_u * sp.Abs(u),
+                  dq_v * sp.Abs(v),
+                  dq_w * sp.Abs(w),
+                  dq_p * sp.Abs(p),
+                  dq_q * sp.Abs(q),
+                  dq_r * sp.Abs(r))
+
+    D = Dv + Dq
+
+    # Restoring forces
+    xg, yg, zg = cog
+    xb, yb, zb = cob
+
+    W = mass * 9.81
+    Buoy = 1.01**3 * (mass + 6*0.07) * 9.81
+
+    # Euler terms taken from the rotation matrix
+    s_theta = -R[2, 0]
+    c_theta_s_phi = R[2, 1]
+    c_theta_c_phi = R[2, 2]
+
+    G = sp.Matrix([(W - Buoy) * s_theta,
+                   -(W - Buoy) * c_theta_s_phi,
+                   -(W - Buoy) * c_theta_c_phi,
+                   -(yg * W - yb * Buoy) * c_theta_c_phi + (zg * W - zb * Buoy) * c_theta_s_phi,
+                   (zg * W - zb * Buoy) * s_theta + (xg * W - xb * Buoy) * c_theta_c_phi,
+                   -(xg * W - xb * Buoy) * c_theta_s_phi - (yg * W - yb * Buoy) * s_theta])
+
+    # B is written for FLU, T maps it to FRD (the state is NED / FRD)
+    T_frd = sp.diag(1, -1, -1, 1, -1, -1)
+
+    Tau = T_frd * sp.Matrix(B) * U
+
+    nu_dot = M_inv * (Tau - C * nu - D * nu - G)
+
+    ########## State ##########
+
+    # The quaternion is directly in the state, so cost state = physical state
+    X_cost = sp.Matrix([x, y, z,
+                        qw, qx, qy, qz,
+                        u, v, w,
+                        p, q, r])
+
+    # Time derivative of the state
+    X_cost_dot = sp.Matrix.vstack(pos_dot,
+                                  quat_dot,
+                                  nu_dot)
 
     ########## Second derivative ##########
 
     X_cost_ddot = sp.diff(X_cost_dot, t)
 
-    X_cost_ddot = X_cost_ddot.subs({sp.diff(x, t): x_dot,
-                                    sp.diff(y, t): y_dot,
-                                    sp.diff(psi, t): psi_dot,
-                                    sp.diff(u, t): u_dot,
-                                    sp.diff(v, t): v_dot,
-                                    sp.diff(r, t): r_dot})
+    # Replace the derivatives by their expressions
+    deriv_subs = {sp.diff(state, t): dstate
+                  for state, dstate in zip(X_cost, X_cost_dot)}
+
+    X_cost_ddot = X_cost_ddot.subs(deriv_subs)
 
     ########## Target ##########
 
-    x_d, y_d, psi_d, u_d, v_d, r_d = sp.symbols('x_d y_d psi_d u_d v_d r_d')
+    x_d, y_d, z_d = sp.symbols('x_d y_d z_d')
+    qw_d, qx_d, qy_d, qz_d = sp.symbols('qw_d qx_d qy_d qz_d')
+    u_d, v_d, w_d, p_d, q_d, r_d = sp.symbols('u_d v_d w_d p_d q_d r_d')
 
-    T = sp.Matrix([x_d,
-                   y_d,
-                   psi_d,
-                   u_d,
-                   v_d,
-                   r_d])
-
-    T_cost = sp.Matrix([x_d,
-                        y_d,
-                        cos(psi_d),
-                        sin(psi_d),
-                        u_d,
-                        v_d,
-                        r_d])
+    T_cost = sp.Matrix([x_d, y_d, z_d,
+                        qw_d, qx_d, qy_d, qz_d,
+                        u_d, v_d, w_d,
+                        p_d, q_d, r_d])
 
     ########## Gradient computation ##########
 
@@ -230,7 +269,7 @@ def build_grad(B, mass, added_mass, inertia, dampening, radius, half_length, Qw,
     dt, alpha1, alpha2 = sp.symbols('dt alpha1 alpha2')
 
     # Next state approximation
-    X_k1_cost = X_cost + X_cost_dot * dt + X_cost_ddot * 0.5* dt**2
+    X_k1_cost = X_cost + X_cost_dot * dt + X_cost_ddot * 0.5 * dt**2
 
     # First-order state/control gradient
     grad_U = sp.Matrix.hstack(*(sp.diff(X_cost_dot, control) for control in U))
@@ -255,21 +294,9 @@ def build_grad(B, mass, added_mass, inertia, dampening, radius, half_length, Qw,
     symb_Udd = gradd_U.copy()
     symb_full = full_gradient.copy()
 
-    # Substitute parameters with given values
-    added_mass_symbols = (Xu_dot,Yv_dot,Nr_dot)
-    damping_symbols = (Xu,Yv,Nr)
-
-    subs = {}
-    subs.update({m: mass})
-    subs.update(zip(added_mass_symbols,added_mass))
-    subs.update({Iz: inertia})
-    subs.update(zip(damping_symbols,dampening))
-    subs.update({R: radius})
-    subs.update({hl: half_length})
-
     # Lambdify
-    f_num = full_gradient.subs(subs)
-    f = sp.lambdify([X_cost, T_cost, U, dt, alpha1, alpha2],f_num,modules='numpy')
+    f = sp.lambdify([X_cost, T_cost, U, dt, alpha1, alpha2], full_gradient,
+                    modules='numpy', cse=True)
 
     return f, symb_full, symb_Ud, symb_Udd
 
@@ -380,7 +407,15 @@ def set_current_gz(current_vector):
 # 
 ########################################
 
-def odometry(msg, quat = False):
+# Fixed rotations between Gazebo's conventions (ENU world, FLU body) and NED world, FRD body
+R_ENU_TO_NED = R.from_matrix([[0., 1., 0.],
+                              [1., 0., 0.],
+                              [0., 0., -1.]])   # x_ned = y_enu, y_ned = x_enu, z_ned = -z_enu
+R_FLU_TO_FRD = R.from_matrix([[1., 0., 0.],
+                              [0., -1., 0.],
+                              [0., 0., -1.]])   # body: 180 deg about x
+
+def odometry(msg, quat = False, NED = False):
     # Extract pose
     msg_pose = msg.pose.pose
 
@@ -395,15 +430,7 @@ def odometry(msg, quat = False):
     qz = msg_pose.orientation.z
     qw = msg_pose.orientation.w
 
-    if quat: # Use quaternion directly
-        pose = [x,y,z,qx,qy,qz,qw]
-
-    else:
-        # Convert quaternion to roll, pitch, yaw
-        rot = R.from_quat([qx, qy, qz, qw])
-        roll, pitch, yaw = rot.as_euler('xyz', degrees=False)
-
-        pose = [x,y,z,roll,pitch,yaw]
+    rot = R.from_quat([qx, qy, qz, qw])
 
     # Extract twist
     twist = msg.twist.twist
@@ -416,6 +443,21 @@ def odometry(msg, quat = False):
     q = twist.angular.y
     r = twist.angular.z
 
+    if NED: # Gazebo publishes ENU world / FLU body, convert to NED world / FRD body
+        x, y, z = y, x, -z
+        rot = R_ENU_TO_NED * rot * R_FLU_TO_FRD
+        v, w, q, r = -v, -w, -q, -r
+
+    if quat: # Use quaternion directly, [w, x, y, z] like the rest of the code
+        qx, qy, qz, qw = rot.as_quat()
+        pose = [x,y,z,qw,qx,qy,qz]
+
+    else:
+        # Convert quaternion to roll, pitch, yaw
+        roll, pitch, yaw = rot.as_euler('xyz', degrees=False)
+
+        pose = [x,y,z,roll,pitch,yaw]
+
     twist = [u,v,w,p,q,r]
 
     return pose, twist
@@ -426,63 +468,40 @@ def odometry(msg, quat = False):
 # 
 ########################################
 
+def get_quaternion(q):
+    # ROS orientation message -> [w, x, y, z]
+    arr = np.array([q.w, q.x, q.y, q.z])
+    return arr / np.linalg.norm(arr)
+
 def planeFromQuaternion(inState):
     # Extract position
     x,y,z = inState[0:3]
-
-    #Convert and extract euler angles
-    phi,theta,psi = R.from_quat(inState[3:7]).as_euler('xyz')
-
+ 
+    # Convert and extract euler angles, the state quaternion is [w, x, y, z]
+    qw, qx, qy, qz = inState[3:7]
+    phi,theta,psi = R.from_quat([qx, qy, qz, qw]).as_euler('xyz')
+ 
     # Extract robot frame's speeds
     u,v,r = inState[7:]
-
+ 
     return np.array([x,y,psi,u,v,r]).reshape(-1,1)
 
-def quaternion_multiply(q0, q1): # From https://docs.ros.org/en/foxy/Tutorials/Intermediate/Tf2/Quaternion-Fundamentals.html
-    """
-    Multiplies two quaternions.
-
-    Input
-    :param q0: A 4 element array containing the first quaternion (q01, q11, q21, q31)
-    :param q1: A 4 element array containing the second quaternion (q02, q12, q22, q32)
-    Output
-
-    :return: A 4 element array containing the final quaternion (q03,q13,q23,q33)
-
-    """
-    # Extract the values from q0
-    w0 = q0[0]
-    x0 = q0[1]
-    y0 = q0[2]
-    z0 = q0[3]
-
-    # Extract the values from q1
-    w1 = q1[0]
-    x1 = q1[1]
-    y1 = q1[2]
-    z1 = q1[3]
-
-    # Computer the product of the two quaternions, term by term
-    q0q1_w = w0 * w1 - x0 * x1 - y0 * y1 - z0 * z1
-    q0q1_x = w0 * x1 + x0 * w1 + y0 * z1 - z0 * y1
-    q0q1_y = w0 * y1 - x0 * z1 + y0 * w1 + z0 * x1
-    q0q1_z = w0 * z1 + x0 * y1 - y0 * x1 + z0 * w1
-
-    # Create a 4 element array containing the final quaternion
-    final_quaternion = np.array([q0q1_w, q0q1_x, q0q1_y, q0q1_z])
-
-    # Return a 4 element array containing the final quaternion (q02,q12,q22,q32)
-    return final_quaternion
+def quaternion_multiply(q0, q1):
+    w0, x0, y0, z0 = q0
+    w1, x1, y1, z1 = q1
+    return np.array([w0*w1 - x0*x1 - y0*y1 - z0*z1,
+                     w0*x1 + x0*w1 + y0*z1 - z0*y1,
+                     w0*y1 - x0*z1 + y0*w1 + z0*x1,
+                     w0*z1 + x0*y1 - y0*x1 + z0*w1])
 
 def quaternion_error(q2, q1): # Returns "q2-q1"
-    q1[3] *= -1 # Negate for inverse
-
+    q1 = quaternion_conjugate(q1)  # inverse of a unit quaternion
     return quaternion_multiply(q2, q1)
 
 def quat_enu_to_ned(q):
     S = 1.0 / np.sqrt(2.0)
     Q_ENU_TO_NED = np.array([0.0, S, S, 0.0])
-    Q_FRD_CONJ   = np.array([0.0, -1.0, 0.0, 0.0])   # conjugate of the 180 deg x-rotation
+    Q_FRD_CONJ   = np.array([0.0, 1.0, 0.0, 0.0])   # conjugate of the 180 deg x-rotation
 
     return quaternion_multiply(quaternion_multiply(Q_ENU_TO_NED, q), Q_FRD_CONJ)
 
@@ -498,14 +517,10 @@ def path_enu_to_ned(path):
     return path
 
 def quat_to_euler(q):
-    rot = R.from_quat(q)
+    # q is [w, x, y, z], scipy wants [x, y, z, w]
+    rot = R.from_quat([q[1], q[2], q[3], q[0]])
     phi, theta, psi = rot.as_euler('xyz', degrees=False)
     return phi, theta, psi
-
-# Utility to get quaternion as [w, x, y, z] (ROS stores it as x, y, z, w)
-def get_quaternion(q):
-    arr = np.array([q.w, q.x, q.y, q.z])
-    return arr / np.linalg.norm(arr)
 
 # Utility: conjugate (= inverse for a unit quaternion)
 def quaternion_conjugate(q):
@@ -565,44 +580,6 @@ def create_pose_marker(inPose, inPub):
 
     inPub.publish(marker)
 
-def compute_target_old(path, dt, shift = 0, quat = False):
-
-        def get_yaw_from_quaternion(q):
-            siny_cosp = 2.0 * (q.w * q.z + q.x * q.y)
-            cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z)
-            return np.arctan2(siny_cosp, cosy_cosp)
-
-        # Extract current target and next step target
-        poses = path.poses[shift:shift+2]
-        present = poses[0].pose
-        future = poses[1].pose
-
-        # Compute position
-        x = future.position.x
-        y = future.position.y
-        psi = get_yaw_from_quaternion(future.orientation)
-        psi = (psi + np.pi) % (2 * np.pi) - np.pi
-
-        # Compute speeds
-        dx = x - present.position.x
-        dy = y - present.position.y
-        u = np.hypot(dx, dy) / dt
-
-        psi_prev = get_yaw_from_quaternion(present.orientation)
-
-        psi_mid = (psi + psi_prev) / 2.0
-        dx_b =  np.cos(psi_mid) * dx + np.sin(psi_mid) * dy
-        dy_b = -np.sin(psi_mid) * dx + np.cos(psi_mid) * dy
-        v = dy_b / dt 
-
-        dpsi = (psi - psi_prev + np.pi) % (2 * np.pi) - np.pi
-        r = dpsi / dt
-        
-        if sc:
-            return [x, y, np.cos(psi), np.sin(psi), u, v, r]
-        else:
-            return [x, y, psi, u, v, r]
-
 def compute_target(path, dt, shift = 0, quat = False):
 
     # Extract current target and next step target
@@ -613,6 +590,11 @@ def compute_target(path, dt, shift = 0, quat = False):
     # Compute position
     pos_prev = np.array([present.position.x, present.position.y, present.position.z])
     pos = np.array([future.position.x, future.position.y, future.position.z])
+
+    # Compute orientation
+    quat_prev = get_quaternion(present.orientation)
+    quat_next = get_quaternion(future.orientation)
+
     x, y, z = pos
 
     # Compute orientation
@@ -651,102 +633,3 @@ def compute_target(path, dt, shift = 0, quat = False):
     else:
         phi, theta, psi = quat_to_euler(quat_next)
         return [x, y, z, phi, theta, psi, u, v, w, p, q, r]
-
-
-########################################
-# 
-# Trajectory generation
-# 
-########################################
-
-def seabed_scanning(t):
-    """
-    Calculate non-differentiated reference positions at a single time t.
-    
-    Parameters
-    ----------
-    t : float
-        Time at which to evaluate the trajectory.
-    
-    Returns
-    -------
-    xr, yr, zr, phir, thetar, psir : float
-        Reference positions and orientations at time t.
-    """
-    velmin = 0.5
-    r = velmin / (np.pi / 4)
-    R = r
-    rr = 1.0
-    pas = 0.25
-
-    # --- Positions ---
-    if t <= 4:
-        xr = velmin * t
-        yr = 0.0
-    elif t <= 6:
-        xr = velmin*4 + r*np.sin((t-4)*np.pi/4)
-        yr = r - r*np.cos((t-4)*np.pi/4)
-    elif t <= 16:
-        xr = r + velmin*4
-        yr = r + velmin*(t-6)
-    elif t <= 20:
-        xr = velmin*4 + 2*r - r*np.cos((t-16)*np.pi/4)
-        yr = r + velmin*10 + r*np.sin((t-16)*np.pi/4)
-    elif t <= 30:
-        xr = 3*r + velmin*4
-        yr = r + velmin*10 - velmin*(t-20)
-    elif t <= 40:
-        xr = 3*r + velmin*4 + (velmin/np.sqrt(3))*(t-30)
-        yr = r + (velmin/np.sqrt(3))*(t-30)
-    elif t <= 40+12*np.pi:
-        xr = 3*r + velmin*4 + 10*velmin/np.sqrt(3) + R*(1 + np.cos(np.pi + rr*velmin*(t-40)))
-        yr = r + 10*velmin/np.sqrt(3) + R*np.sin(np.pi + rr*velmin*(t-40))
-    else:
-        # Default to last known point
-        xr = 3*r + velmin*4 + 10*velmin/np.sqrt(3) - R
-        yr = r + 10*velmin/np.sqrt(3)
-
-    # --- Z position ---
-    if t <= 30:
-        zr = 1.0
-    elif t <= 40:
-        zr = 1.0 + (velmin/np.sqrt(3))*(t-30)
-    elif t <= 40+4*np.pi:
-        zr = 1.0 + 10*velmin/np.sqrt(3)
-    elif t <= 40+12*np.pi:
-        zr = 1.0 + 10*velmin/np.sqrt(3) - pas*velmin*(t-40-4*np.pi)
-    else:
-        zr = 1.0 + 10*velmin/np.sqrt(3) - pas*velmin*8*np.pi  # last known point
-
-    # --- Rotations ---
-    phir = 0.0  # Roll is zero in all phases
-
-    if t <= 30:
-        thetar = 0.0
-    elif t <= 40:
-        thetar = -np.arcsin(1/np.sqrt(3))
-    elif t <= 40+4*np.pi:
-        thetar = -np.pi/6
-    elif t <= 40+12*np.pi:
-        thetar = -np.pi/6 + (np.pi/3)*((t-40-4*np.pi)/(8*np.pi))
-    else:
-        thetar = np.pi/6  # last known
-
-    if t <= 4:
-        psir = 0.0
-    elif t <= 6:
-        psir = (t-4)*np.pi/4
-    elif t <= 16:
-        psir = np.pi/2
-    elif t <= 20:
-        psir = np.pi/2 - (t-16)*np.pi/4
-    elif t <= 30:
-        psir = -np.pi/2
-    elif t <= 40:
-        psir = np.pi/4
-    elif t <= 40+12*np.pi:
-        psir = rr*velmin*(t-40)
-    else:
-        psir = rr*velmin*12*np.pi 
-
-    return xr, yr, zr, phir, thetar, psir

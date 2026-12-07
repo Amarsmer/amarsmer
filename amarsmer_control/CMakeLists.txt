@@ -22,14 +22,19 @@ install(PROGRAMS src/AI/online_training.py
 install(PROGRAMS src/AI/backprop.py
         DESTINATION lib/${PROJECT_NAME})
 
-install(PROGRAMS src/MPC/mpc_control.py
+install(PROGRAMS src/MPC/mpc_control_plasmar.py
         DESTINATION lib/${PROJECT_NAME})
-install(PROGRAMS src/MPC/planar_mpc_control.py
+install(PROGRAMS src/MPC/mpc_plasmar.py
         DESTINATION lib/${PROJECT_NAME})
 
-install(PROGRAMS src/MPC/planar_mpc.py
+install(PROGRAMS src/MPC/mpc_control.py
         DESTINATION lib/${PROJECT_NAME})
 install(PROGRAMS src/MPC/mpc.py
+        DESTINATION lib/${PROJECT_NAME})
+
+install(PROGRAMS src/MPC/planar_mpc_control.py
+        DESTINATION lib/${PROJECT_NAME})
+install(PROGRAMS src/MPC/planar_mpc.py
         DESTINATION lib/${PROJECT_NAME})
 
 install(PROGRAMS src/PID/PID_control.py

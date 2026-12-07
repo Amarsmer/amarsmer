@@ -72,8 +72,13 @@ class Controller(Node):
         return s + ns*1e-9
 
     def ctrl_callback(self, msg):
+        self.state = np.array(msg.state.data)
+        self.state[3:7] /= np.linalg.norm(self.state[3:7])   # Float32 message, renormalize
+        self.mpc_path = msg.path
+
+    def ctrl_callback_old(self, msg):
         # x,y,z,qw,qx,qy,qz,u,v,w,p,q,r = msg.state.data
-        x,y,z,qx,qy,qz,qw,u,v,w,p,q,r = msg.state.data
+        x,y,z,qw,qx,qy,qz,u,v,w,p,q,r = msg.state.data
 
         # Renormalize (the message is Float32, so the norm can drift slightly)
         quat = np.array([qw, qx, qy, qz])
@@ -82,7 +87,7 @@ class Controller(Node):
         # ENU/FLU -> NED/FRD
         quat = cf.quat_enu_to_ned(quat)
         self.state = np.array([y, x, -z, *quat, u, -v, -w, p, -q, -r])
-
+        # self.state = np.array([x, y, z, *quat, u, v, w, p, q, r])
         self.mpc_path = cf.path_enu_to_ned(msg.path)
 
     def move(self):

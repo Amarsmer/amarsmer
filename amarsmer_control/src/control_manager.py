@@ -52,9 +52,9 @@ class Controller(Node):
         # Subscribers
         self.odom_subscriber = self.create_subscription(Odometry, '/amarsmer/odom', self.odom_callback, 10)
         self.ready_subscriber = self.create_subscription(Bool, '/amarsmer/controller_ready', self.ready_callback, 10)
-        
-        # Publishers
         self.thruster_input_sub = self.create_subscription(Float32MultiArray, "/thruster_input", self.thr_input_callback,10)
+
+        # Publishers
         self.controller_publisher = self.create_publisher(InCtrl, "/amarsmer/InCtrl", 10)
         self.pose_arrow_publisher = self.create_publisher(Marker, "/pose_arrow", 10)
         self.data_publisher = self.create_publisher(Float32MultiArray, "/monitoring_data", 10)
@@ -90,9 +90,10 @@ class Controller(Node):
 
         # Initialize controller 
         self.controller_path = Path()
+        self.controller_path_ned = Path()
 
         # Path computation parameters
-        if self.controller_type == 'MPC':
+        if self.controller_type in ['MPC','MPC_plasmar']:
             self.path_time = 2.5 # self.mpc_time 
             self.path_steps = 15 # self.mpc_horizon
 
@@ -106,13 +107,13 @@ class Controller(Node):
         column_names = ['t','x','y','z','phi','theta','psi','u','v','w','p','q','r','x_d','y_d','z_d','phi_d','theta_d','psi_d','u_d','v_d','w_d','p_d','q_d','r_d']
         column_names.extend([f'u{i+1}' for i in range(self.nb_thrusters)])
 
-        if self.controller_type in ['AI','MPC']:
+        if self.controller_type in ['AI','MPC','MPC_plasmar']:
             self.ctrlData_subscriber = self.create_subscription(Float32MultiArray, '/amarsmer/ctrlData', self.ctrlData_callback, 10)
 
             if self.controller_type == 'AI':
                 ext_col = [*[f'grad{i+1}' for i in range(self.nb_thrusters)], 'loss_x', 'loss_u']
             
-            elif self.controller_type == 'MPC':
+            elif self.controller_type in ['MPC','MPC_plasmar']:
                 ext_col = ['loss_x', 'loss_u']
 
             column_names.extend(ext_col)
@@ -123,10 +124,16 @@ class Controller(Node):
         self.t_record = self.get_time()
         self.t_copy_record = self.t_record
 
+        robot_dict = {2 : 'ur',
+                      3 : 'uvr',
+                      4 : 'plasmar2',
+                      6 : 'blueROV2',
+                      8 : 'blueROV2Heavy'}
+
         ctrl = self.controller_type # Inefficient but more readable
         date = datetime.today().strftime('%Y_%m_%d-%H_%M_%S')
         sim = 'simulation' if self.isSimulation else 'real'
-        robot = 'ur' if self.nb_thrusters == 2 else 'uvr'
+        robot = robot_dict[self.nb_thrusters]
         self.title = f'data/{ctrl}_data/{date}-{ctrl}_{robot}_{sim}{network}{comment}_data'
 
     def get_time(self):
@@ -134,14 +141,15 @@ class Controller(Node):
         return s + ns*1e-9
 
     def odom_callback(self, msg: Odometry):
-        pose, twist = cf.odometry(msg, quat = True)
+        pose, twist = cf.odometry(msg, quat = True, NED=True)
 
-        data_pose,_ = cf.odometry(msg, quat = False)
+        data_pose, data_twist = cf.odometry(msg, quat = False, NED=True)
 
         # Filter angular velocity [p, q, r]
         twist[3:6] = self.pqr_filter.update(twist[3:6])
 
         self.data_pose = data_pose
+        self.data_twist = data_twist
 
         self.current_pose = pose
         self.current_twist = twist
@@ -179,6 +187,7 @@ class Controller(Node):
                     result = self.future.result()
                     if result is not None:
                         self.controller_path = result.path
+                        self.controller_path_ned = cf.path_enu_to_ned(result.path)
                     else:
                         self.get_logger().error("Service returned None.")
                 except Exception as e:
@@ -205,13 +214,13 @@ class Controller(Node):
                 desired_pose = self.controller_path.poses[0].pose
                 cf.create_pose_marker(desired_pose, self.pose_arrow_publisher) 
 
-            target = cf.compute_target(self.controller_path, self.dt, quat=True)
+            # target = cf.compute_target(self.controller_path, self.dt, quat=True)
 
             # Send state and path to controller
             msg = InCtrl()
             msg.state = Float32MultiArray()
             msg.state.data = current_state
-            msg.path = self.controller_path
+            msg.path = self.controller_path_ned
             self.controller_publisher.publish(msg)
 
         if self.u is None:
@@ -220,13 +229,13 @@ class Controller(Node):
         # Update and save monitoring metrics to be graphed later
         if self.controller_path.poses:
             data_state = [*self.data_pose, 
-                         *self.current_twist] 
+                          *self.data_twist] 
                         
-            data_target = cf.compute_target(self.controller_path, self.dt, quat=False)
+            data_target = cf.compute_target(self.controller_path_ned, self.dt, quat=False)
 
             data_array = [current_time, *data_state, *data_target, *self.u]
 
-            if self.controller_type in ['AI','MPC']:
+            if self.controller_type in ['AI','MPC','MPC_plasmar']:
                 data_array.extend(self.ctrl_data)
 
             self.monitoring.append(data_array)
@@ -235,7 +244,7 @@ class Controller(Node):
             publisher_msg.data = data_array
             self.data_publisher.publish(publisher_msg)
 
-            if (current_time - self.t_record) > 0.5: # Update the saved file at set interval as doing so every step may corrupt the file if the callback is too frequent
+            if (current_time - self.t_record) > self.dt: # Update the saved file at set interval as doing so every step may corrupt the file if the callback is too frequent
                 self.t_record = current_time
                 np.save(self.title, self.monitoring)
 

@@ -16,7 +16,7 @@ from amarsmer_interfaces.msg import InCtrl
 
 # Training specific custom librairies
 from backprop import NN
-from online_training import PyTorchOnlineTrainer
+from online_training import PyTorchOnlineTrainer, quat_yaw
 
 # Training specific librairies
 import json
@@ -61,29 +61,37 @@ class Controller(Node):
 
         self.training_done = False
 
-        self.state = None
+        self.state = None  # x, y, z, qw, qx, qy, qz, u, v, w, p, q, r
         self.target = None
         self.ai_path = None
         self.new_state_available = False  # Set by ctrl_callback, consumed by run
         self.u = np.zeros(self.nb_thrusters)
 
         # Weighting matrices
-        self.Q_weight = np.diag([5,  # x
-                                 20,  # y
-                                 100,  # cos psi
-                                 100,  # sin psi
-                                 1,   # u
-                                 1,   # v
-                                 1    # r
+        self.Q_weight = np.diag([20,    # x
+                                 20,   # y
+                                 20,    # z
+                                 10,  # qw
+                                 10,  # qx
+                                 10,  # qy
+                                 10,  # qz
+                                 1,    # u
+                                 1,    # v
+                                 1,    # w
+                                 1,    # p
+                                 1,    # q
+                                 1     # r
                                  ])
 
-        self.R_weight = np.diag([0.015]*self.nb_thrusters)
+        # self.Q_weight = np.zeros([13,13])
+
+        self.R_weight = np.diag([0.1]*self.nb_thrusters)
 
         ### Create pytorch network
 
         # Network parameters
         self.HL_size = 40
-        input_size = 7*self.order  # x, y, cos psi, sin psi, u, v, r
+        input_size = 13*self.order  # x, y, z, qw, qx, qy, qz, u, v, w, p, q, r
         output_size = self.nb_thrusters  # u1, u2, ...
         self.learning_rate = 1e-3
 
@@ -147,7 +155,7 @@ class Controller(Node):
             self.minimal_loss_timer = None
             self.acceptable_loss_delay = 10.  # If the loss is below the threshold for this amount of time (s), the robot is moved
 
-            # Poses to be parsed
+            # Poses to be parsed, [x, y, z, roll, pitch, yaw]
             self.pose_index = 0
             if self.automate == 'poses':
                 self.initial_poses = [np.array([3., 3., 0., 0., 0., 1.]),
@@ -170,7 +178,7 @@ class Controller(Node):
                     psi = np.arctan(y/x)
                     self.initial_poses.append(np.array([x, y, 0., 0., 0., psi]))
 
-        else:
+        elif self.automate != '':
             self.get_logger().info('ERROR: Automate keyword is not recognized, feature disabled for this run.')
 
         self.current_time = self.get_time()
@@ -182,12 +190,10 @@ class Controller(Node):
     ####################################
 
     def random_pose(self, range = 4):
-        state = self.state.ravel()
-
         random_vector = np.random.rand(1, 6)[0].ravel()*range*2 - range  # Randomize between -range and +range
         random_vector[2:5] = [0, 0, 0]
 
-        return random_vector + state
+        return random_vector
 
     def get_time(self):
         s, ns = self.get_clock().now().seconds_nanoseconds()
@@ -217,7 +223,7 @@ class Controller(Node):
 
             self.new_state_available = False
 
-            self.target = cf.compute_target(self.ai_path, self.dt)
+            self.target = cf.compute_target(self.ai_path, self.dt, quat=True)  # Expected: x, y, z, qw, qx, qy, qz, u, v, w, p, q, r
             self.u = self.trainer.step(self.state, self.target)
 
         ####################################
