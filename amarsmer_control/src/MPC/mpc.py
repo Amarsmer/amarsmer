@@ -6,57 +6,25 @@ warnings.filterwarnings("ignore", category=SyntaxWarning)
 from acados_template import AcadosOcp, AcadosOcpSolver, AcadosModel
 import casadi as ca
 import numpy as np
-import math
 import custom_functions as cf
 
-# Utility to get quaternion as [w, x, y, z] (ROS stores it as x, y, z, w)
-def get_quaternion(q):
-    quat = np.array([q.w, q.x, q.y, q.z])
-    return quat / np.linalg.norm(quat)
 
-# Utility: rotation matrix (body -> world) from quaternion [w, x, y, z]
-def quat_to_rot(quat):
-    qw, qx, qy, qz = quat
-    return np.array([
-        [1 - 2*(qy*qy + qz*qz), 2*(qx*qy - qw*qz),     2*(qx*qz + qw*qy)],
-        [2*(qx*qy + qw*qz),     1 - 2*(qx*qx + qz*qz), 2*(qy*qz - qw*qx)],
-        [2*(qx*qz - qw*qy),     2*(qy*qz + qw*qx),     1 - 2*(qx*qx + qy*qy)]
-    ])
-
-# Utility: relative rotation vector (body frame) going from quaternion a to b
-def quat_rel_rotvec(a, b):
-    # dq = conj(a) * b
-    aw, ax, ay, az = a
-    bw, bx, by, bz = b
-    dw = aw*bw + ax*bx + ay*by + az*bz
-    dx = aw*bx - ax*bw - ay*bz + az*by
-    dy = aw*by + ax*bz - ay*bw - az*bx
-    dz = aw*bz - ax*by + ay*bx - az*bw
-    if dw < 0:
-        dw, dx, dy, dz = -dw, -dx, -dy, -dz
-    vec = np.array([dx, dy, dz])
-    n = np.linalg.norm(vec)
-    if n < 1e-9:
-        return 2.0 * vec
-    return 2.0 * math.atan2(n, dw) * vec / n
+def skew(a):
+    return ca.vertcat(ca.horzcat(0.0,   -a[2],  a[1]),
+                      ca.horzcat(a[2],   0.0,  -a[0]),
+                      ca.horzcat(-a[1],  a[0],  0.0))
 
 # Model export
-def skew(a):
-    return ca.vertcat(
-        ca.horzcat(0.0,   -a[2],  a[1]),
-        ca.horzcat(a[2],   0.0,  -a[0]),
-        ca.horzcat(-a[1],  a[0],  0.0)
-    )
-
 def export_underwater_model(thrusters=2):
 
     robot_mass, inertia, added_masses, drag, quad_drag, cog, cob = cf.read_model()
 
+    # Convert cog and cob to NED
     cog = [cog[0], -cog[1], -cog[2]]
     cob = [cob[0], -cob[1], -cob[2]]
 
     model = AcadosModel()
-    model.name = "ur_robot_model"
+    model.name = "robot_model"
 
     ############################################################
     # States
@@ -79,12 +47,10 @@ def export_underwater_model(thrusters=2):
     q = ca.SX.sym('q')
     r = ca.SX.sym('r')
 
-    X = ca.vertcat(
-        x, y, z,
-        qw, qx, qy, qz,
-        u, v, w,
-        p, q, r
-    )
+    X = ca.vertcat(x, y, z,
+                   qw, qx, qy, qz,
+                   u, v, w,
+                   p, q, r)
 
     ############################################################
     # State derivatives
@@ -96,21 +62,16 @@ def export_underwater_model(thrusters=2):
     # Controls
     ############################################################
 
-    U = ca.vertcat(*[
-        ca.SX.sym(f'u{i+1}')
-        for i in range(thrusters)
-    ])
+    U = ca.vertcat(*[ca.SX.sym(f'u{i+1}') for i in range(thrusters)])
 
     ############################################################
     # Kinematics
     ############################################################
 
     # Rotation matrix from the quaternion (body -> world)
-    R = ca.vertcat(
-        ca.horzcat(1 - 2*(qy*qy + qz*qz), 2*(qx*qy - qw*qz),     2*(qx*qz + qw*qy)),
-        ca.horzcat(2*(qx*qy + qw*qz),     1 - 2*(qx*qx + qz*qz), 2*(qy*qz - qw*qx)),
-        ca.horzcat(2*(qx*qz - qw*qy),     2*(qy*qz + qw*qx),     1 - 2*(qx*qx + qy*qy))
-    )
+    R = ca.vertcat(ca.horzcat(1 - 2*(qy*qy + qz*qz),         2*(qx*qy - qw*qz),         2*(qx*qz + qw*qy)),
+                   ca.horzcat(    2*(qx*qy + qw*qz),     1 - 2*(qx*qx + qz*qz),         2*(qy*qz - qw*qx)),
+                   ca.horzcat(    2*(qx*qz - qw*qy),         2*(qy*qz + qw*qx),     1 - 2*(qx*qx + qy*qy)))
 
     nu1 = ca.vertcat(u, v, w)
     nu2 = ca.vertcat(p, q, r)
@@ -145,19 +106,19 @@ def export_underwater_model(thrusters=2):
                       ca.horzcat(M_21, M_22))
 
     A_11 = -ca.DM([[a_u, 0.0, 0.0],
-                  [0.0, a_v, 0.0],
-                  [0.0, 0.0, a_w]])
+                   [0.0, a_v, 0.0],
+                   [0.0, 0.0, a_w]])
 
     A_12 = ca.SX.zeros(3, 3) # Currently neglecting off-diagonal components but this makes it easier to edit later on should it change
 
     A_21 = ca.SX.zeros(3, 3)
 
     A_22 = -ca.DM([[a_p, 0.0, 0.0],
-                  [0.0, a_q, 0.0],
-                  [0.0, 0.0, a_r]])
+                   [0.0, a_q, 0.0],
+                   [0.0, 0.0, a_r]])
 
     M_a = ca.vertcat(ca.horzcat(A_11, A_12),
-                      ca.horzcat(A_21, A_22))
+                     ca.horzcat(A_21, A_22))
 
     M = M_rb + M_a
 
@@ -221,8 +182,8 @@ def export_underwater_model(thrusters=2):
     xg,yg,zg = cog
     xb,yb,zb = cob
 
-    W = robot_mass * 9.81                       # Weight - m * g
-    # Buoy = 1026 * 9.81 * 0.0135 * 3.14              # Buoyancy - rho * g * (robot's volume approximation)
+    W = robot_mass * 9.81                           # Weight - m * g
+    # Buoy = 1026 * 9.81 * 0.0135 * 3.14            # Buoyancy - rho * g * (robot's volume approximation)
     Buoy = 1.01**3 * (robot_mass + 6*0.07) * 9.81   # ≈ 153.8 N used by the gazebo simulator
 
     # Euler terms taken from the rotation matrix (R is body -> world):
@@ -261,48 +222,40 @@ def export_underwater_model(thrusters=2):
     hl = 0.3
 
     if thrusters == 2:
-        B = ca.vertcat(
-            ca.horzcat(1.0,    1.0),
-            ca.horzcat(0.0,    0.0),
-            ca.horzcat(0.0,    0.0),
-            ca.horzcat(0.0,    0.0),
-            ca.horzcat(0.0,    0.0),
-            ca.horzcat(radius, -radius)
-        )
+        B = ca.vertcat(ca.horzcat(1.0,    1.0),
+                       ca.horzcat(0.0,    0.0),
+                       ca.horzcat(0.0,    0.0),
+                       ca.horzcat(0.0,    0.0),
+                       ca.horzcat(0.0,    0.0),
+                       ca.horzcat(radius, -radius))
 
     elif thrusters == 3:
-        B = ca.vertcat(
-            ca.horzcat(1.0,    1.0,     0.0),
-            ca.horzcat(0.0,    0.0,     1.0),
-            ca.horzcat(0.0,    0.0,     0.0),
-            ca.horzcat(0.0,    0.0,     0.0),
-            ca.horzcat(0.0,    0.0,     0.0),
-            ca.horzcat(radius, -radius, hl)
-        )
+        B = ca.vertcat(ca.horzcat(1.0,    1.0,     0.0),
+                       ca.horzcat(0.0,    0.0,     1.0),
+                       ca.horzcat(0.0,    0.0,     0.0),
+                       ca.horzcat(0.0,    0.0,     0.0),
+                       ca.horzcat(0.0,    0.0,     0.0),
+                       ca.horzcat(radius, -radius, hl))
 
     elif thrusters == 6:
-        B = ca.vertcat(
-            ca.horzcat( 0.7071,  0.7071, -0.7071, -0.7071,  0.0,     0.0   ),
-            ca.horzcat( 0.7071, -0.7071,  0.7071, -0.7071,  0.0,     0.0   ),
-            ca.horzcat( 0.0,     0.0,     0.0,     0.0,     1.0,     1.0   ),
-            ca.horzcat( 0.0513, -0.0513,  0.0513, -0.0513, -0.1105,  0.1105),
-            ca.horzcat(-0.0513, -0.0513,  0.0513,  0.0513, -0.0025, -0.0025),
-            ca.horzcat( 0.1665, -0.1665, -0.1750,  0.1750,  0.0,     0.0   )
-        )
+        B = ca.vertcat(ca.horzcat( 0.7071,  0.7071, -0.7071, -0.7071,  0.0,     0.0   ),
+                       ca.horzcat( 0.7071, -0.7071,  0.7071, -0.7071,  0.0,     0.0   ),
+                       ca.horzcat( 0.0,     0.0,     0.0,     0.0,     1.0,     1.0   ),
+                       ca.horzcat( 0.0513, -0.0513,  0.0513, -0.0513, -0.1105,  0.1105),
+                       ca.horzcat(-0.0513, -0.0513,  0.0513,  0.0513, -0.0025, -0.0025),
+                       ca.horzcat( 0.1665, -0.1665, -0.1750,  0.1750,  0.0,     0.0   ))
 
         # flip the columns of the ccw thrusters
         spin = ca.diag(ca.DM([1.0, 1.0, -1.0, -1.0, 1.0, -1.0])) 
         B = ca.mtimes(B, spin)
 
     elif thrusters == 8:
-        B = ca.vertcat(
-            ca.horzcat( 0.7071,  0.7071, -0.7071, -0.7071,  0.0,     0.0,     0.0,     0.0   ),
-            ca.horzcat( 0.7071, -0.7071,  0.7071, -0.7071,  0.0,     0.0,     0.0,     0.0   ),
-            ca.horzcat( 0.0,     0.0,     0.0,     0.0,     1.0,     1.0,     1.0,     1.0   ),
-            ca.horzcat( 0.0513, -0.0513,  0.0513, -0.0513, -0.215,   0.215,  -0.215,   0.215 ),
-            ca.horzcat(-0.0513, -0.0513,  0.0513,  0.0513, -0.1205, -0.1205,  0.1155,  0.1155),
-            ca.horzcat( 0.1665, -0.1665, -0.1750,  0.1750,  0.0,     0.0,     0.0,     0.0   )
-        )
+        B = ca.vertcat(ca.horzcat( 0.7071,  0.7071, -0.7071, -0.7071,  0.0,     0.0,     0.0,     0.0   ),
+                       ca.horzcat( 0.7071, -0.7071,  0.7071, -0.7071,  0.0,     0.0,     0.0,     0.0   ),
+                       ca.horzcat( 0.0,     0.0,     0.0,     0.0,     1.0,     1.0,     1.0,     1.0   ),
+                       ca.horzcat( 0.0513, -0.0513,  0.0513, -0.0513, -0.215,   0.215,  -0.215,   0.215 ),
+                       ca.horzcat(-0.0513, -0.0513,  0.0513,  0.0513, -0.1205, -0.1205,  0.1155,  0.1155),
+                       ca.horzcat( 0.1665, -0.1665, -0.1750,  0.1750,  0.0,     0.0,     0.0,     0.0   ))
 
         # flip the columns of the ccw thrusters
         spin = ca.diag(ca.DM([1.0, 1.0, -1.0, -1.0, 1.0, -1.0, -1.0, 1.0])) 
@@ -317,7 +270,6 @@ def export_underwater_model(thrusters=2):
     # Forces / moments
     ############################################################
 
-    # tau = ca.mtimes(B, U)
     # B is written for the FLU body frame (Gazebo); T maps it to FRD
     T = ca.diag(ca.DM([1.0, -1.0, -1.0, 1.0, -1.0, -1.0]))
 
@@ -329,20 +281,15 @@ def export_underwater_model(thrusters=2):
 
     # M * nu_dot = tau - C*nu - D*nu - G
 
-    nu_dot = ca.solve(
-        M,
-        tau - Cnu - Dnu - G
-    )
+    nu_dot = ca.solve(M, tau - Cnu - Dnu - G)
 
     ############################################################
     # Complete state derivative
     ############################################################
 
-    xdot = ca.vertcat(
-        pos_dot,
-        quat_dot,
-        nu_dot
-    )
+    xdot = ca.vertcat(pos_dot,
+                      quat_dot,
+                      nu_dot)
 
     ############################################################
     # acados model
@@ -450,7 +397,7 @@ class MPCController:
         for i in range(self.N + 1):
             pose = poses[i].pose
             pos = np.array([pose.position.x, pose.position.y, pose.position.z])
-            quat = get_quaternion(pose.orientation)
+            quat = cf.get_quaternion(pose.orientation)
 
             if np.dot(quat, anchor) < 0:
                 quat = -quat
@@ -462,11 +409,11 @@ class MPCController:
                 # Body-frame linear velocity (mid-orientation between samples)
                 quat_mid = quat + quat_prev
                 quat_mid /= np.linalg.norm(quat_mid)
-                R_mid = quat_to_rot(quat_mid)
+                R_mid = cf.quat_to_rot(quat_mid)
                 u, v, w = R_mid.T @ d / self.dt
 
                 # Body-frame angular velocity
-                p, q, r = quat_rel_rotvec(quat_prev, quat) / self.dt
+                p, q, r = cf.quat_rel_rotvec(quat_prev, quat) / self.dt
             else:
                 u = v = w = 0.0
                 p = q = r = 0.0

@@ -3,7 +3,7 @@ from simple_launch import SimpleLauncher
 sl = SimpleLauncher(use_sim_time = True)
 
 # Simulation parameters
-sl.declare_arg('thrusters', default_value='ur')                                  # Robot architecture
+sl.declare_arg('robot', default_value='plasmar2')                                  # Robot architecture
 sl_spawn = sl.declare_arg('spawn_pose', default_value='0.0 0.0 0.0 0.0 0.0 0.0') # Initial robot coordinates in 3D (x, y, z, phi, theta, psi)
 sl_current = sl.declare_arg('current', default_value='0.0 0.0 0.0')              # Initial current (x,y,z)
 
@@ -43,7 +43,7 @@ architecture_param = {'ur': {
                         
 
 def launch_setup():
-        archi = architecture_param.get(sl.arg('thrusters'), {})
+        archi = architecture_param.get(sl.arg('robot'), {})
         thr_file = archi.get('xacro')
         thr_nb = archi.get('thrusters')
         isPlasmar = '_plasmar' if thr_file == 'thrusters_plasmar2' else ''

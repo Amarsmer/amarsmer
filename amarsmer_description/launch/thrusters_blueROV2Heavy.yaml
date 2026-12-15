@@ -16,21 +16,35 @@ cmd_thruster3:
         min: -40
         max: 40
         to: data
-cmd_thruster1_steering:
+cmd_thruster4:
     type: std_msgs/Float64
     thrust:
-        min: 0
-        max: -pi/2
+        min: -40
+        max: 40
         to: data
-cmd_thruster2_steering:
+cmd_thruster5:
     type: std_msgs/Float64
     thrust:
-        min: 0
-        max: pi/2
+        min: -40
+        max: 40
         to: data
-cmd_thruster3_steering:
+cmd_thruster6:
     type: std_msgs/Float64
     thrust:
-        min: 0
-        max: pi/2
+        min: -40
+        max: 40
         to: data
+cmd_thruster7:
+    type: std_msgs/Float64
+    thrust:
+        min: -40
+        max: 40
+        to: data
+cmd_thruster8:
+    type: std_msgs/Float64
+    thrust:
+        min: -40
+        max: 40
+        to: data
+
+

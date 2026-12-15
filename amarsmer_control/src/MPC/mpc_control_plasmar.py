@@ -53,10 +53,10 @@ class Controller(Node):
         # Servomotor parameters (placeholder values)
         self.beta_bounds = {"min": -np.pi/2,  # [rad]
                             "max":  np.pi/2,  # [rad]
-                            "max_rate": 0.3   # [rad/s]
+                            "max_rate": 5.0   # [rad/s]
                             }
         self.Q_beta = np.array([0]*self.nb_thrusters)             # weight on the distance to beta_ref (0 = angles are free)
-        self.R_beta_dot = np.array([0.5]*self.nb_thrusters)  # weight on the servomotors' angular speed
+        self.R_beta_dot = np.array([1.]*self.nb_thrusters)  # weight on the servomotors' angular speed
 
         # Thruster geometry used in the thrust allocation matrix (placeholder values)
         self.R_arm = 0.15

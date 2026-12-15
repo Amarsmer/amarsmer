@@ -37,10 +37,6 @@ The current recommended ROS2 version is Jazzy. All the related info can be found
 
     `source install/setup.bash`
 
-- The rviz, which is useful to quickly test if the architecture behaves correctly, can be displayed by using: 
-
-    `ros2 launch amarsmer_description state_publisher_launch.py`
-
 - To run a demonstration with the vehicle, you can run a Gazebo scenario, and spawn the robot with a GUI to control the thrusters:
 
     `ros2 launch amarsmer_description world_launch.py sliders:=true`
@@ -50,7 +46,7 @@ The current recommended ROS2 version is Jazzy. All the related info can be found
 Gazebo will:
 
 - Subscribe to /amarsmer/cmd_thruster[i] and /amarsmer/cmd_thruster[i]_steering, and expect std_msgs/Float64 messages (for both), respectively being the thrust in Newton and the angle in radians.
-- NOT YET IMPLEMENTED: ~~Publish sensor data to various topics (image, mpu+lsm for IMU, cloud for the sonar, odom)~~
+- ~~Publish sensor data to various topics (image, mpu+lsm for IMU, cloud for the sonar, odom)~~ (Not available)
 - Publish the ground truth on /amarsmer/pose_gt. This pose is forwarded to /tf if pose_to_tf is used.
 
 # High-level control (simulation)
@@ -60,16 +56,19 @@ The simulation is ran through the Sim_launch.py file, the controller is then cho
 Multiple robot architecture are available:
 - 'ur' : two thrusters, able to move in surge and yaw, meant for surface applications
 - 'uvr' : three thrusters, surge sway and yaw, surface applications
-- 'plasmar2' : four reconfigurable thrusters, meant to any applications
+- 'blueROV2' : 6 thrusters, all DoF except pitch
+- 'blueROV2Heavy' : 8 thrusters, holonomic
+- 'plasmar2' : four reconfigurable thrusters
 
-The architecture is selected with the thrusters parameter, either 'ur', 'uvr', or 'plasmar2'
+The architecture is selected with the 'robot' parameter
 
 ## Launch parameters
 Some parameters can be set at launch for ease of use.
 
 ### General parameters
-- thrusters: select the robot's architecture (either 'uv', 'uvr', or 'plasmar2')
+- robot: select the robot's architecture (either 'uv', 'uvr', 'blueROV2', 'blueROV2Heavy', or 'plasmar2')
 - spawn_pose: the robot's initial pose in the world frame, written as 'x y z phi theta psi'
+- current: sets irrotational currents as disturbances, written as an 'x y z' vector
 - trajectory: the trajectory to be followed by the controller, the full list is available in the path_generation.py file
 - controller_type: the controller to be used, either 'PID', 'MPC', or 'AI', supported robot architectures may vary
 - comment: various data are recorded during the simulation, the comment parameter is added in the file name
@@ -96,7 +95,7 @@ The MPC controller is ran with:
 
 Below is a launch example using every parameter:
 
-`ros2 launch amarsmer_control Sim_launch.py thrusters:= 'uvr' trajectory:='sin' network_name:='name' train:=True`
+`ros2 launch amarsmer_control Sim_launch.py controller_type:='MPC' robot:= 'blueROV2' spawn_pose:='0. 0. -5. 0. 0. 0.' current:='0. -1. 0.' trajectory:='sin' dt:='0.1' comment:='testing'`
 
 ### AI
 The full launch file for AI training and control (including world launch) is ran with:
@@ -105,7 +104,7 @@ The full launch file for AI training and control (including world launch) is ran
 
 Below is a launch example using every parameter:
 
-`ros2 launch amarsmer_control Sim_launch.py thrusters:= 'ur' trajectory:='sin' network_name:='name' train:=True`
+`ros2 launch amarsmer_control Sim_launch.py controller_type:='MPC' robot:= 'blueROV2' spawn_pose:='0. 0. -5. 0. 0. 0.' current:='0. -1. 0.' trajectory:='sin' dt:='0.1' network_name:='name' train:=True automate:='random' comment:='testing' order:=1`
 
 Currently the training starts automatically. If considered satisfactory, it can be stopped and the associated network saved with the following command:
 

@@ -72,7 +72,7 @@ class Input(Node):
         return n
 
     def run(self):
-        if not self.rov.ready():
+        if not self.rov.ready:
             self.get_logger().info('Not ready')
             return
 
@@ -85,7 +85,24 @@ class Input(Node):
         # Plasmar tau
         B_p = np.array(self.rov.TAM(*self.angle_input), dtype=np.float64)
 
-        # self.get_logger().info(f'B_p : \n{B_p}')
+        self.get_logger().info(f'B_p : \n{B_p}')
+
+        R = 0.15
+        l = 0.3
+        b1,b2,b3,b4 = self.angle_input
+        cos = np.cos
+        sin = np.sin
+
+        B_t = np.array([[   cos(b1),    cos(b2),    sin(b3),   -sin(b4)],
+                        [   0      ,    0      ,   -cos(b3),   -cos(b4)],
+                        [  -sin(b1),    sin(b2),    0      ,    0      ],
+                        [-R*sin(b1), -R*sin(b2),  R*cos(b3), -R*cos(b4)],
+                        [-l*sin(b1),  l*sin(b2),  R*sin(b3),  R*sin(b4)],
+                        [-R*cos(b1),  R*cos(b2),  0        ,  0        ]])
+
+        B_t = Cn @ B_t
+
+        self.get_logger().info(f'B_t : \n{B_t}')
 
         K_p = 40*np.eye(4)
 

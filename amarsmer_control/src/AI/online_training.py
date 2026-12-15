@@ -58,7 +58,7 @@ def frameTransform(robot_coords, target_coords):
 
 
 def build_allocation(nb_thr, radius=0.15, hl=0.3):
-    # Same matrices as the MPC (FLU, T is applied inside build_grad)
+    # Same matrices as the MPC
     if nb_thr == 2:
         B = np.array([[1.0,    1.0],
                       [0.0,    0.0],
@@ -96,6 +96,10 @@ def build_allocation(nb_thr, radius=0.15, hl=0.3):
     else:
         raise ValueError(f"Unsupported number of thrusters: {nb_thr}")
 
+
+    T = np.diag([1.0, -1.0, -1.0, 1.0, -1.0, -1.0])
+    B = T @ B
+    
     return B
 
 

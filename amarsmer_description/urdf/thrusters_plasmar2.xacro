@@ -62,7 +62,7 @@
         <axis xyz="1 0 0" rpy="0 0 0"/>
       <parent link="${ns}/base_link" />
       <child link="${ns}/thruster${thruster_id}_steering" />
-      <limit effort="100" velocity="40" lower="-1e16" upper="1e16"/>
+      <limit effort="100" velocity="7.48" lower="-1e16" upper="1e16"/>
     </joint>
 
     <!-- Joint between thruster link and vehicle base link -->    
@@ -99,9 +99,9 @@
 
     <plugin filename="ignition-gazebo-joint-position-controller-system" name="ignition::gazebo::systems::JointPositionController">
         <joint_name>thruster${thruster_id}_steering</joint_name>
-        <p_gain>10.</p_gain>
-        <i_gain>0.2</i_gain>
-        <d_gain>0.1</d_gain>
+        <p_gain>8.4</p_gain>
+        <i_gain>0.</i_gain>
+        <d_gain>0.64</d_gain>
         <i_max>10</i_max>
         <i_min>-10</i_min>
       </plugin>

@@ -54,6 +54,10 @@ class Controller(Node):
         self.ready_subscriber = self.create_subscription(Bool, '/amarsmer/controller_ready', self.ready_callback, 10)
         self.thruster_input_sub = self.create_subscription(Float32MultiArray, "/thruster_input", self.thr_input_callback,10)
 
+        if self.nb_thrusters == 4:
+            self.servo_input_sub = self.create_subscription(Float32MultiArray, "/servo_input", self.servo_input_callback, 10)
+            self.servo_input = None
+
         # Publishers
         self.controller_publisher = self.create_publisher(InCtrl, "/amarsmer/InCtrl", 10)
         self.pose_arrow_publisher = self.create_publisher(Marker, "/pose_arrow", 10)
@@ -93,7 +97,7 @@ class Controller(Node):
         self.controller_path_ned = Path()
 
         # Path computation parameters
-        if self.controller_type in ['MPC','MPC_plasmar']:
+        if self.controller_type in ['MPC']:
             self.path_time = 2.5 # self.mpc_time 
             self.path_steps = 15 # self.mpc_horizon
 
@@ -107,14 +111,23 @@ class Controller(Node):
         column_names = ['t','x','y','z','phi','theta','psi','u','v','w','p','q','r','x_d','y_d','z_d','phi_d','theta_d','psi_d','u_d','v_d','w_d','p_d','q_d','r_d']
         column_names.extend([f'u{i+1}' for i in range(self.nb_thrusters)])
 
-        if self.controller_type in ['AI','MPC','MPC_plasmar']:
+        if self.controller_type in ['AI','MPC']:
             self.ctrlData_subscriber = self.create_subscription(Float32MultiArray, '/amarsmer/ctrlData', self.ctrlData_callback, 10)
 
             if self.controller_type == 'AI':
-                ext_col = [*[f'grad{i+1}' for i in range(self.nb_thrusters)], 'loss_x', 'loss_u']
+                if self.nb_thrusters == 4: # servo robot, gradient on the thrusts and on the angles
+                    ext_col = [*[f'beta{i+1}' for i in range(self.nb_thrusters)],
+                               *[f'grad_u{i+1}' for i in range(self.nb_thrusters)],
+                               *[f'grad_beta{i+1}' for i in range(self.nb_thrusters)], 'loss_x', 'loss_u']
+                else:
+                    ext_col = [*[f'grad{i+1}' for i in range(self.nb_thrusters)], 'loss_x', 'loss_u']
             
-            elif self.controller_type in ['MPC','MPC_plasmar']:
-                ext_col = ['loss_x', 'loss_u']
+            elif self.controller_type in ['MPC']:
+                if self.nb_thrusters == 4: # servo robot, gradient on the thrusts and on the angles
+                    ext_col = [*[f'beta{i+1}' for i in range(self.nb_thrusters)], 'loss_x', 'loss_u']  
+
+                else:
+                    ext_col = ['loss_x', 'loss_u']  
 
             column_names.extend(ext_col)
             self.ctrl_data = [0]*len(ext_col)
@@ -165,6 +178,9 @@ class Controller(Node):
     def thr_input_callback(self, msg):
         self.u = msg.data
 
+    def servo_input_callback(self, msg):
+        self.servo_input =  msg.data
+
     def timer_callback(self):
         if not self.ready:
             return
@@ -214,8 +230,6 @@ class Controller(Node):
                 desired_pose = self.controller_path.poses[0].pose
                 cf.create_pose_marker(desired_pose, self.pose_arrow_publisher) 
 
-            # target = cf.compute_target(self.controller_path, self.dt, quat=True)
-
             # Send state and path to controller
             msg = InCtrl()
             msg.state = Float32MultiArray()
@@ -223,8 +237,8 @@ class Controller(Node):
             msg.path = self.controller_path_ned
             self.controller_publisher.publish(msg)
 
-        if self.u is None:
-            return
+        if self.u is None or (self.nb_thrusters == 4 and self.servo_input is None):
+            return  
 
         # Update and save monitoring metrics to be graphed later
         if self.controller_path.poses:
@@ -235,8 +249,18 @@ class Controller(Node):
 
             data_array = [current_time, *data_state, *data_target, *self.u]
 
-            if self.controller_type in ['AI','MPC','MPC_plasmar']:
+            if self.nb_thrusters == 4:
+                data_array.extend(self.servo_input)
+
+            if self.controller_type in ['AI','MPC']:
                 data_array.extend(self.ctrl_data)
+
+            if len(data_array) != len(self.monitoring[0]):
+                self.get_logger().error(f'Monitoring row has {len(data_array)} values for {len(self.monitoring[0])} columns '
+                                        f'(u: {len(self.u)}, ctrl_data: {len(self.ctrl_data)})')
+
+                self.get_logger().info(f'Monitoring columns: {self.monitoring[0]}')
+                return
 
             self.monitoring.append(data_array)
 

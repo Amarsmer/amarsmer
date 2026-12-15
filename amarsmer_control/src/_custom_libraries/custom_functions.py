@@ -74,7 +74,7 @@ def read_model(file = "robot.yaml"):
 # 
 ########################################
 
-def build_grad(B, mass, added_mass, inertia, drag, quad_drag, cog, cob, Qw, Rw):
+def build_grad(B, mass, added_mass, inertia, drag, quad_drag, cog, cob, Qw, Rw, servo_arms=None):
 
     ########## Variable init ########
 
@@ -90,7 +90,8 @@ def build_grad(B, mass, added_mass, inertia, drag, quad_drag, cog, cob, Qw, Rw):
     quad_drag = [float(d) for d in quad_drag]
     cog = [float(c) for c in cog]
     cob = [float(c) for c in cob]
-    B = np.array(B, dtype=float)
+    if servo_arms is None:
+        B = np.array(B, dtype=float)
 
     # Same frame convention as the MPC: cog and cob are flipped to FRD
     cog = [cog[0], -cog[1], -cog[2]]
@@ -119,11 +120,17 @@ def build_grad(B, mass, added_mass, inertia, drag, quad_drag, cog, cob, Qw, Rw):
     r = sp.Function('r', real=True)(t)
 
     # Control inputs
-    nb_thr = B.shape[1]
+    nb_thr = B.shape[1] if servo_arms is None else 4  # Servo robot: one servomotor per thruster
 
-    U = sp.Matrix(
+    U_thr = sp.Matrix(
         sp.symbols(f'U1:{nb_thr + 1}')
     )
+    U = U_thr
+
+    if servo_arms is not None: # The servomotor angles are controls too, [thrusts, angles]
+        R_arm, l_arm = servo_arms
+        beta = sp.Matrix(sp.symbols(f'beta1:{nb_thr + 1}'))
+        U = sp.Matrix([*U_thr, *beta])
 
     # Weights
     Qw = sp.Matrix(Qw)
@@ -141,9 +148,9 @@ def build_grad(B, mass, added_mass, inertia, drag, quad_drag, cog, cob, Qw, Rw):
     nu2 = sp.Matrix([p, q, r])
     nu = sp.Matrix([u, v, w, p, q, r])
 
-    R = sp.Matrix([[1 - 2*(qy*qy + qz*qz), 2*(qx*qy - qw*qz),     2*(qx*qz + qw*qy)],
-                   [2*(qx*qy + qw*qz),     1 - 2*(qx*qx + qz*qz), 2*(qy*qz - qw*qx)],
-                   [2*(qx*qz - qw*qy),     2*(qy*qz + qw*qx),     1 - 2*(qx*qx + qy*qy)]])
+    R = sp.Matrix([[1 - 2*(qy*qy + qz*qz),         2*(qx*qy - qw*qz),         2*(qx*qz + qw*qy)],
+                   [    2*(qx*qy + qw*qz),     1 - 2*(qx*qx + qz*qz),         2*(qy*qz - qw*qx)],
+                   [    2*(qx*qz - qw*qy),         2*(qy*qz + qw*qx),     1 - 2*(qx*qx + qy*qy)]])
 
     pos_dot = R * nu1
 
@@ -178,7 +185,7 @@ def build_grad(B, mass, added_mass, inertia, drag, quad_drag, cog, cob, Qw, Rw):
 
     # Coriolis / centripetal
     C_rb = sp.Matrix(sp.BlockMatrix([[mass * skew(nu2),              -mass * skew(nu2) * cog_skew],
-                                     [mass * skew(nu2) * cog_skew,    skew(nu2) * Ib]]))
+                                     [mass * skew(nu2) * cog_skew,           skew(nu2) * Ib]]))
 
     m1 = A_11 * nu1
     m2 = A_22 * nu2
@@ -225,7 +232,23 @@ def build_grad(B, mass, added_mass, inertia, drag, quad_drag, cog, cob, Qw, Rw):
     # B is written for FLU, T maps it to FRD (the state is NED / FRD)
     T_frd = sp.diag(1, -1, -1, 1, -1, -1)
 
-    Tau = T_frd * sp.Matrix(B) * U
+    if servo_arms is None:
+        B_mat = sp.Matrix(B)
+
+    else: # Thrust allocation depends on the servomotor angles
+        cos = sp.cos
+        sin = sp.sin
+        b1, b2, b3, b4 = beta
+
+        # in build_grad (servo branch), replacing B_mat and the spin line
+        B_mat = sp.Matrix([[       cos(b1),          cos(b2),          sin(b3),         -sin(b4)],
+                           [       0      ,          0      ,         -cos(b3),         -cos(b4)],
+                           [      -sin(b1),          sin(b2),          0      ,          0      ],
+                           [-R_arm*sin(b1),   -R_arm*sin(b2),    R_arm*cos(b3),   -R_arm*cos(b4)],
+                           [-l_arm*sin(b1),    l_arm*sin(b2),    R_arm*sin(b3),    R_arm*sin(b4)],
+                           [-R_arm*cos(b1),    R_arm*cos(b2),          0      ,          0      ]])
+
+    Tau = B_mat * U_thr
 
     nu_dot = M_inv * (Tau - C * nu - D * nu - G)
 
@@ -485,6 +508,33 @@ def planeFromQuaternion(inState):
     u,v,r = inState[7:]
  
     return np.array([x,y,psi,u,v,r]).reshape(-1,1)
+
+# Utility: relative rotation vector (body frame) going from quaternion a to b
+def quat_rel_rotvec(a, b):
+    # dq = conj(a) * b
+    aw, ax, ay, az = a
+    bw, bx, by, bz = b
+    dw = aw*bw + ax*bx + ay*by + az*bz
+    dx = aw*bx - ax*bw - ay*bz + az*by
+    dy = aw*by + ax*bz - ay*bw - az*bx
+    dz = aw*bz - ax*by + ay*bx - az*bw
+    if dw < 0:
+        dw, dx, dy, dz = -dw, -dx, -dy, -dz
+    vec = np.array([dx, dy, dz])
+    n = np.linalg.norm(vec)
+    if n < 1e-9:
+        return 2.0 * vec
+    return 2.0 * math.atan2(n, dw) * vec / n
+
+
+# Utility: rotation matrix (body -> world) from quaternion [w, x, y, z]
+def quat_to_rot(quat):
+    qw, qx, qy, qz = quat
+    return np.array([
+        [1 - 2*(qy*qy + qz*qz), 2*(qx*qy - qw*qz),     2*(qx*qz + qw*qy)],
+        [2*(qx*qy + qw*qz),     1 - 2*(qx*qx + qz*qz), 2*(qy*qz - qw*qx)],
+        [2*(qx*qz - qw*qy),     2*(qy*qz + qw*qx),     1 - 2*(qx*qx + qy*qy)]
+    ])
 
 def quaternion_multiply(q0, q1):
     w0, x0, y0, z0 = q0

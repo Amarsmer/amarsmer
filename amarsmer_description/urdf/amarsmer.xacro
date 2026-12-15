@@ -9,7 +9,7 @@
   <!-- thruster joints are fixed if not for gazebo use -->
   <xacro:arg name="simulation" default="true"/>
 
-  <xacro:arg name="thrusters" default="thrusters"/>
+  <xacro:arg name="thrusters" default="thrusters"/>  
   
   <xacro:arg name="density" default="1000"/>
 

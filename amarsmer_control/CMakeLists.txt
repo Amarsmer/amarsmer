@@ -15,6 +15,11 @@ install(PROGRAMS src/control_manager.py
 install(PROGRAMS src/simulation_interface.py
         DESTINATION lib/${PROJECT_NAME})
 
+install(PROGRAMS src/AI/AI_run_plasmar.py
+        DESTINATION lib/${PROJECT_NAME})
+install(PROGRAMS src/AI/online_training_plasmar.py
+        DESTINATION lib/${PROJECT_NAME})
+
 install(PROGRAMS src/AI/AI_run.py
         DESTINATION lib/${PROJECT_NAME})
 install(PROGRAMS src/AI/online_training.py
